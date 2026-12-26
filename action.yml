@@ -1,0 +1,112 @@
+name: 'Mindus Forge Agent'
+description: 'AI code review, security analysis, testing and development tasks with your Mindus Forge account.'
+author: 'MindusX'
+branding:
+  icon: 'git-pull-request'
+  color: 'blue'
+inputs:
+  mindus_api_key:
+    description: 'Mindus Forge API key (read and write scopes). Use a repository secret.'
+    required: true
+  github_token:
+    description: 'Token used for comments, branches and pull requests.'
+    required: false
+    default: '${{ github.token }}'
+  task:
+    description: 'auto, code-review, security, quality, tests, bug-fix, develop, docs, explain or analyze.'
+    required: false
+    default: 'auto'
+  prompt:
+    description: 'Task description (bug-fix, develop, docs) or focus.'
+    required: false
+    default: ''
+  model:
+    description: 'Model id from your account. "auto" only selects a free model.'
+    required: false
+    default: 'auto'
+  review_level:
+    description: 'basic, standard or comprehensive.'
+    required: false
+    default: 'standard'
+  language:
+    description: 'Language of the reports.'
+    required: false
+    default: 'en'
+  custom_instructions:
+    description: 'Project conventions given to the AI (2000 characters max).'
+    required: false
+    default: ''
+  max_iterations:
+    description: 'Maximum agent steps.'
+    required: false
+    default: '8'
+  max_requests:
+    description: 'Maximum AI requests per run.'
+    required: false
+    default: '10'
+  max_credits:
+    description: 'Stop when this many credits have been charged.'
+    required: false
+    default: '20'
+  timeout_minutes:
+    description: 'Maximum duration of the run.'
+    required: false
+    default: '15'
+  run_tests:
+    description: 'Allow the development agent to execute the repository tests (runs repository and AI-written code).'
+    required: false
+    default: 'false'
+  test_command:
+    description: 'Test command. Detected when empty.'
+    required: false
+    default: ''
+  create_pull_request:
+    description: 'Open a pull request with the changes. Otherwise only a patch is produced.'
+    required: false
+    default: 'false'
+  allow_sensitive_changes:
+    description: 'Allow changes to manifests, build scripts and configuration.'
+    required: false
+    default: 'false'
+  allow_fork_review:
+    description: 'Allow diff-only review of fork pull requests (pull_request_target).'
+    required: false
+    default: 'false'
+  publish_comments:
+    description: 'Publish review comments and issue replies.'
+    required: false
+    default: 'true'
+  fail_on_severity:
+    description: 'Fail the check on findings of this severity or higher: none, critical, high, medium, low, info.'
+    required: false
+    default: 'none'
+  output_format:
+    description: 'Job summary format: markdown or json.'
+    required: false
+    default: 'markdown'
+  mindus_api_url:
+    description: 'Mindus Forge server.'
+    required: false
+    default: 'https://forge.indpns.com'
+  report_to_mindus:
+    description: 'Send status and report to your Mindus Forge account.'
+    required: false
+    default: 'true'
+outputs:
+  status:
+    description: 'status'
+  task:
+    description: 'task'
+  findings_count:
+    description: 'findings_count'
+  tests_status:
+    description: 'tests_status'
+  pr_url:
+    description: 'pr_url'
+  report_path:
+    description: 'report_path'
+  patch_path:
+    description: 'patch_path'
+runs:
+  using: 'node24'
+  main: 'dist/index.js'

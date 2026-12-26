@@ -1,0 +1,29 @@
+name: Mindus Forge task
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: Development task
+        required: true
+permissions:
+  contents: write
+  pull-requests: write
+concurrency:
+  group: mindus-forge-manual-task-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
+  cancel-in-progress: false
+jobs:
+  mindus-forge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Mindus Forge Agent
+        uses: MindusX/mindus-forge-github-action@v1
+        with:
+          mindus_api_key: ${{ secrets.MINDUS_API_KEY }}
+          task: develop
+          prompt: ${{ inputs.prompt }}
+          create_pull_request: true
+          run_tests: true

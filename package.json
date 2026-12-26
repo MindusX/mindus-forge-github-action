@@ -1,0 +1,16 @@
+{
+  "name": "mindus-forge-github-action",
+  "version": "1.0.0",
+  "description": "Mindus Forge GitHub Agent",
+  "license": "Apache-2.0",
+  "repository": { "type": "git", "url": "https://github.com/MindusX/mindus-forge-github-action.git" },
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "compile": "tsc -p tsconfig.json",
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/index.js",
+    "test": "npm run build && npm run compile && node --test test/*.test.js",
+    "validate": "node scripts/validate.js"
+  },
+  "devDependencies": { "@types/node": "^24.0.0", "esbuild": "0.28.2", "typescript": "~6.0.3", "yaml": "^2.8.0" }
+}
