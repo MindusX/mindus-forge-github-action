@@ -14,6 +14,13 @@ const { Mindus, BudgetError } = require('../out/mindus/client');
 const { safeEnv, runTests, detectTestCommand } = require('../out/testing/runner');
 const { trim, page } = require('../out/agent/agent');
 
+test('pagination : une ligne plus longue que la limite reste explicitement tronquée', () => {
+    const output = page('x'.repeat(5000) + '\\nnext line', 1, 100);
+    assert.ok(output.startsWith('x'.repeat(100)));
+    assert.match(output, /truncated: line 1 exceeds the page limit/);
+    assert.match(output, /edit_file instead of write_file/);
+});
+
 test('secrets, fichiers sensibles, journaux', () => {
     const key = 'mf_' + 'a'.repeat(40);
     assert.ok(!redact(`x ${key} y`).includes(key));
