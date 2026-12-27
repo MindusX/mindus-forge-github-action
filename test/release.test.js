@@ -125,14 +125,14 @@ const push = ref => ({ 'github.event_name': 'push', 'github.ref_name': ref, 'inp
 const manual = input => ({ 'github.event_name': 'workflow_dispatch', 'github.ref_name': 'main', 'inputs.tag': input });
 
 test('tag : poussée d’un tag et lancement manuel depuis main', { skip }, () => {
-    for (const context of [push('v1.1.0'), manual('v1.1.0'), manual('  v1.1.0 '), manual('v1.1.0\r\n'), manual('V1.1.0')]) {
+    for (const context of [push('v1.1.0'), manual('v1.1.0'), manual('  v1.1.0 '), manual('v1.1.0\r\n'), manual('V1.1.0'), manual('v.1.1.0'), manual('V.1.1.0')]) {
         const r = resolve(context);
         assert.deepStrictEqual([r.code, r.tag], [0, 'v1.1.0'], `${JSON.stringify(context)} ${r.log}`);
     }
 });
 
 test('tag : les autres valeurs sont refusées et affichées', { skip }, () => {
-    for (const context of [push('main'), manual(''), manual('1.1.0'), manual('v1'), manual('main'), manual('v1 .1.0'),
+    for (const context of [push('main'), manual(''), manual('1.1.0'), manual('v1'), manual('main'), manual('v1 .1.0'), manual('v..1.1.0'),
         manual('v1.0.0; echo x'), manual('--force'), manual('v1.0.0\n::warning::x')]) {
         const r = resolve(context);
         assert.notStrictEqual(r.code, 0, JSON.stringify(context));
