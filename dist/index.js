@@ -1309,7 +1309,8 @@ function page(text, from, size) {
   const lines = text.split("\n");
   const start = Math.min(Math.max(1, from || 1), lines.length);
   if (lines[start - 1].length > size) {
-    return `${lines[start - 1].slice(0, size)}\n[truncated: line ${start} exceeds the page limit; use edit_file instead of write_file to preserve the rest]`;
+    return `${lines[start - 1].slice(0, size)}
+[truncated: line ${start} exceeds the page limit; use edit_file instead of write_file to preserve the rest]`;
   }
   const out = [];
   let used = 0, next = start;
