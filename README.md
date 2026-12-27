@@ -21,9 +21,11 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
+      # Reviews are read through the GitHub API; no checkout is needed.
       - uses: MindusX/mindus-forge-github-action@v1
         with:
           mindus_api_key: ${{ secrets.MINDUS_API_KEY }}
+          task: code-review
 ```
 
 ## Tasks

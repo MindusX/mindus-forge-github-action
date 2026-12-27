@@ -152,6 +152,16 @@ test('tests en échec puis corrigés ; finish refusé tant qu’ils échouent ; 
     for (const file of ['a/pricings.py', 'b/prices.py', 'b/cart.py', 'b/notes.py']) { assert.ok(patch.includes(file), file); }
 });
 
+test('erreur d’exécution des tests : résultat incomplet, jamais déclaré terminé', { skip: process.platform === 'win32' }, async () => {
+    const api = await mindus([act('read_file', 'pricings.py'), edit('pricings.py', '- 1', '- 2'), act('finish', null, 'done')]);
+    const r = await run(repository(python()), api, undefined, {
+        run_tests: 'true', test_command: 'node -e "process.exit(127)"', create_pull_request: 'false'
+    });
+    assert.strictEqual(r.code, 0, r.log + r.summary);
+    assert.deepStrictEqual([r.outputs.status, r.outputs.outcome, r.outputs.tests_status], ['partial', 'incomplete', 'error']);
+    assert.match(r.summary, /Tests do not pass with these changes/);
+});
+
 test('tests toujours en échec : jamais de succès, sortie complète fournie', { skip: process.platform === 'win32' }, async () => {
     const api = await mindus([act('read_file', 'pricings.py'), edit('pricings.py', '- 1', '- 2'), act('finish', null, 'a'), act('finish', null, 'b')]);
     const r = await run(repository(python()), api, undefined, { ...tests, create_pull_request: 'false' });
@@ -188,6 +198,21 @@ test('gros fichier lu en entier puis remplacé', async () => {
     assert.strictEqual(r.outputs.outcome, 'completed_untested', r.log);
     assert.strictEqual(r.outputs.status, 'partial');
     assert.match(fs.readFileSync(r.outputs.patch_path, 'utf8'), /\+replaced = True/);
+});
+
+test('lecture hors limites : ne permet jamais le remplacement complet à l’aveugle', async () => {
+    const api = await mindus([
+        act('read_file', 'file.py', '999'),
+        act('write_file', 'file.py', 'replaced = True'),
+        act('finish', null, 'done')
+    ]);
+    const r = await run(repository({ 'file.py': 'original = True\n' }), api, undefined, {
+        create_pull_request: 'false', max_iterations: '3'
+    });
+    assert.deepStrictEqual([r.outputs.status, r.outputs.outcome], ['partial', 'incomplete']);
+    const replies = JSON.stringify(api.state.chats.map(c => c.messages.at(-1).content));
+    assert.match(replies, /invalid: requested line 999 is beyond end of file/);
+    assert.match(replies, /Read all of file\.py/);
 });
 
 test('sortie de tests résumée par la fin ; pytest absent = erreur d’environnement', async () => {

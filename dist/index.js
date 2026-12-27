@@ -1307,7 +1307,15 @@ function trim(history, budget) {
 }
 function page(text, from, size) {
   const lines = text.split("\n");
-  const start = Math.min(Math.max(1, from || 1), lines.length);
+  const requested = Math.max(1, from || 1);
+  if (requested > lines.length) {
+    return `[invalid: requested line ${requested} is beyond end of file (${lines.length} lines); read_file again from line 1]`;
+  }
+  const start = requested;
+  if (lines[start - 1].length > size) {
+    return `${lines[start - 1].slice(0, size)}
+[truncated: line ${start} exceeds the page limit; use edit_file instead of write_file to preserve the rest]`;
+  }
   const out = [];
   let used = 0, next = start;
   for (; next <= lines.length && (used + lines[next - 1].length < size || !out.length); next++) {
@@ -1408,8 +1416,8 @@ ${digest(result.tests.output, limit - 200)}`;
           out = page(ws.read(clean), from, limit - 200);
           result.reads.push(clean);
           const cut = /\[truncated: lines \d+-(\d+) of/.exec(out);
-          if (from <= (seen.get(clean) ?? 0) + 1) {
-            seen.set(clean, Math.max(seen.get(clean) ?? 0, cut ? Number(cut[1]) : Infinity));
+          if (!out.includes("[invalid:") && from <= (seen.get(clean) ?? 0) + 1) {
+            seen.set(clean, Math.max(seen.get(clean) ?? 0, out.includes("[truncated:") ? cut ? Number(cut[1]) : from - 1 : Infinity));
           }
           break;
         }
@@ -1994,7 +2002,7 @@ async function developmentTask(inputs, ctx, root, mindus, github, report, deadli
   report.notes.push(...[...new Set(result.blocked)]);
   report.summary = result.summary || (changes.length ? "Partial changes." : "No change was made.");
   const tests = report.tests?.status;
-  report.outcome = changes.length && tests === "failed" ? "tests_failed" : !result.completed || !changes.length ? result.limited ? "limit_reached" : "incomplete" : tests === "passed" ? "completed" : "completed_untested";
+  report.outcome = changes.length && tests === "failed" ? "tests_failed" : !result.completed || !changes.length || tests === "error" ? result.limited ? "limit_reached" : "incomplete" : tests === "passed" ? "completed" : "completed_untested";
   report.status = report.outcome === "completed" || report.outcome === "completed_untested" && ctx.task === "docs" ? "success" : report.outcome === "tests_failed" ? "failed" : "partial";
   if (!changes.length) {
     return void 0;
