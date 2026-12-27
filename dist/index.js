@@ -1308,6 +1308,9 @@ function trim(history, budget) {
 function page(text, from, size) {
   const lines = text.split("\n");
   const start = Math.min(Math.max(1, from || 1), lines.length);
+  if (lines[start - 1].length > size) {
+    return `${lines[start - 1].slice(0, size)}\n[truncated: line ${start} exceeds the page limit; use edit_file instead of write_file to preserve the rest]`;
+  }
   const out = [];
   let used = 0, next = start;
   for (; next <= lines.length && (used + lines[next - 1].length < size || !out.length); next++) {
@@ -1409,7 +1412,7 @@ ${digest(result.tests.output, limit - 200)}`;
           result.reads.push(clean);
           const cut = /\[truncated: lines \d+-(\d+) of/.exec(out);
           if (from <= (seen.get(clean) ?? 0) + 1) {
-            seen.set(clean, Math.max(seen.get(clean) ?? 0, cut ? Number(cut[1]) : Infinity));
+            seen.set(clean, Math.max(seen.get(clean) ?? 0, out.includes("[truncated:") ? cut ? Number(cut[1]) : from - 1 : Infinity));
           }
           break;
         }
