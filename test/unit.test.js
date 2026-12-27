@@ -21,6 +21,12 @@ test('pagination : une ligne plus longue que la limite reste explicitement tronq
     assert.match(output, /edit_file instead of write_file/);
 });
 
+test('pagination : une demande après la fin ne prouve pas que le fichier a été lu', () => {
+    const output = page('first\nsecond', 999, 100);
+    assert.match(output, /invalid: requested line 999 is beyond end of file/);
+    assert.doesNotMatch(output, /first|second/);
+});
+
 test('secrets, fichiers sensibles, journaux', () => {
     const key = 'mf_' + 'a'.repeat(40);
     assert.ok(!redact(`x ${key} y`).includes(key));
