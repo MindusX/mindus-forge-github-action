@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Release workflow: can be run again safely (an existing release is completed, not recreated), can be started manually for an existing tag, and never force-pushes `v1`. No change to the Action itself.
+
 ## 1.1.0
 ### Fixed
 - `"file" changed on "main": publication cancelled`: the pull request now targets the branch that was actually checked out (and no longer silently `main`), and changes are compared with the commit the run started from.

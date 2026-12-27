@@ -23,7 +23,7 @@ git push -u origin main
 git tag v1.0.0 && git push origin v1.0.0
 ```
 
-The *Release* workflow tests the tag, creates the GitHub release and moves the `v1` tag. `dist/index.js` must be committed: GitHub runs it directly.
+The *Release* workflow tests the tag, creates the GitHub release and creates the `v1` tag if missing. `dist/index.js` must be committed: GitHub runs it directly.
 
 Publishing to the Marketplace is a separate manual step on the release page and is subject to GitHub's requirements.
 
@@ -39,4 +39,12 @@ git push origin main
 git tag v1.1.0 && git push origin v1.1.0
 ```
 
-The *Release* workflow moves `v1` to the new tag, so workflows using `@v1` pick it up.
+The *Release* workflow creates the GitHub release, or completes an existing one. It can be run again safely: *Actions → Release → Run workflow*, with the tag name.
+
+It creates `v1` if missing but never force-pushes it. For each later version, move it yourself once the release is verified, so that workflows using `@v1` pick it up:
+
+```bash
+git fetch origin --tags --force
+git tag -f v1 v1.2.0^{commit}      # the new version
+git push origin v1 --force
+```

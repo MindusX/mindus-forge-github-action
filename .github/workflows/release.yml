@@ -2,15 +2,30 @@ name: Release
 on:
   push:
     tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to release, for example v1.1.0
+        required: true
+        type: string
 permissions:
   contents: write
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
+      - name: Check the tag name
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Expected a version tag such as v1.2.3."; exit 1; }
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          ref: refs/tags/${{ env.TAG }}
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -20,12 +35,54 @@ jobs:
       - run: npm run validate
       - run: git diff --exit-code -- dist
       - name: Tag matches package.json
-        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
-      - name: GitHub release and major tag
+        run: test "v$(node -p "require('./package.json').version")" = "$TAG"
+      - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
-          major="${GITHUB_REF_NAME%%.*}"
-          git tag -f "$major" "$GITHUB_REF_NAME"
-          git push -f origin "$major"
+          set -euo pipefail
+          work="$(mktemp -d)"
+          if name="$(gh release view "$TAG" --json name --jq .name 2>"$work/error")"; then
+            # The release exists: only fill in what is missing, never overwrite written text.
+            changes=()
+            if [ -z "$name" ]; then changes+=(--title "$TAG"); fi
+            body="$(gh release view "$TAG" --json body --jq .body)"
+            if [ -z "${body//[[:space:]]/}" ]; then
+              gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body > "$work/notes.md"
+              changes+=(--notes-file "$work/notes.md")
+            fi
+            if [ "${#changes[@]}" -gt 0 ]; then
+              gh release edit "$TAG" "${changes[@]}"
+            else
+              echo "Release $TAG already exists and is complete: nothing to do."
+            fi
+            if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = "true" ]; then
+              echo "::warning::Release $TAG is still a draft. Publish it from the Releases page."
+            fi
+          elif grep -qi 'release not found' "$work/error"; then
+            if ! gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes; then
+              # Someone may have created it in the meantime.
+              gh release view "$TAG" --json name > /dev/null
+              echo "Release $TAG was created by someone else during this run."
+            fi
+          else
+            cat "$work/error" >&2
+            exit 1
+          fi
+      - name: Major version tag
+        run: |
+          set -euo pipefail
+          major="${TAG%%.*}"
+          target="$(git rev-parse --verify "refs/tags/$TAG^{commit}")"
+          refs="$(git ls-remote origin "refs/tags/$major" "refs/tags/$major^{}")"
+          # An annotated tag lists two lines: the "^{}" one is the commit.
+          current="$(printf '%s\n' "$refs" | awk '/\^\{\}$/ { peeled = $1; next } { direct = $1 } END { print (peeled != "" ? peeled : direct) }')"
+          if [ -z "$current" ]; then
+            git push origin "$target:refs/tags/$major"
+          elif [ "$current" = "$target" ]; then
+            echo "$major already points to $TAG."
+          else
+            message="$major does not point to $TAG and was left unchanged: this workflow never force-pushes tags. Move it yourself if $TAG is the newest release."
+            echo "::warning::$message"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          fi
