@@ -1994,7 +1994,7 @@ async function developmentTask(inputs, ctx, root, mindus, github, report, deadli
   report.notes.push(...[...new Set(result.blocked)]);
   report.summary = result.summary || (changes.length ? "Partial changes." : "No change was made.");
   const tests = report.tests?.status;
-  report.outcome = changes.length && tests === "failed" ? "tests_failed" : !result.completed || !changes.length ? result.limited ? "limit_reached" : "incomplete" : tests === "passed" ? "completed" : "completed_untested";
+  report.outcome = changes.length && tests === "failed" ? "tests_failed" : !result.completed || !changes.length || tests === "error" ? result.limited ? "limit_reached" : "incomplete" : tests === "passed" ? "completed" : "completed_untested";
   report.status = report.outcome === "completed" || report.outcome === "completed_untested" && ctx.task === "docs" ? "success" : report.outcome === "tests_failed" ? "failed" : "partial";
   if (!changes.length) {
     return void 0;

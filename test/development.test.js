@@ -152,6 +152,16 @@ test('tests en échec puis corrigés ; finish refusé tant qu’ils échouent ; 
     for (const file of ['a/pricings.py', 'b/prices.py', 'b/cart.py', 'b/notes.py']) { assert.ok(patch.includes(file), file); }
 });
 
+test('erreur d’exécution des tests : résultat incomplet, jamais déclaré terminé', { skip: process.platform === 'win32' }, async () => {
+    const api = await mindus([act('read_file', 'pricings.py'), edit('pricings.py', '- 1', '- 2'), act('finish', null, 'done')]);
+    const r = await run(repository(python()), api, undefined, {
+        run_tests: 'true', test_command: 'node -e "process.exit(127)"', create_pull_request: 'false'
+    });
+    assert.strictEqual(r.code, 0, r.log + r.summary);
+    assert.deepStrictEqual([r.outputs.status, r.outputs.outcome, r.outputs.tests_status], ['partial', 'incomplete', 'error']);
+    assert.match(r.summary, /Tests do not pass with these changes/);
+});
+
 test('tests toujours en échec : jamais de succès, sortie complète fournie', { skip: process.platform === 'win32' }, async () => {
     const api = await mindus([act('read_file', 'pricings.py'), edit('pricings.py', '- 1', '- 2'), act('finish', null, 'a'), act('finish', null, 'b')]);
     const r = await run(repository(python()), api, undefined, { ...tests, create_pull_request: 'false' });
