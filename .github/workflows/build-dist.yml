@@ -1,6 +1,9 @@
 name: Build Action distribution
 
 on:
+  push:
+    branches:
+      - fix/test-error-pr-draft
   workflow_dispatch:
 
 permissions:
