@@ -4,6 +4,15 @@
 - Release workflow: can be run again safely (an existing release is completed, not recreated), can be started manually for an existing tag, and never force-pushes `v1`. No change to the Action itself.
 - Release workflow: the tag is resolved once and passed to each step; spaces and a capital `V` typed in the manual form are accepted, and a refused value is shown in the error.
 
+## 1.1.1
+### Fixed
+- Failed test execution is reported as incomplete/partial rather than as completed without verification.
+- Long-file reads and bounded pagination no longer allow incomplete source content to be mistaken for a complete file; full-file replacement is blocked when the read is incomplete.
+- Added regression coverage for these safety and reporting cases; synchronized the bundled `dist/index.js`.
+
+### Security
+- GitHub Actions dependencies in the CI and release workflows are pinned to full commit SHAs.
+
 ## 1.1.0
 ### Fixed
 - `"file" changed on "main": publication cancelled`: the pull request now targets the branch that was actually checked out (and no longer silently `main`), and changes are compared with the commit the run started from.
