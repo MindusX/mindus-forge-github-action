@@ -33,9 +33,9 @@ __export(index_exports, {
   run: () => run
 });
 module.exports = __toCommonJS(index_exports);
-var fs7 = __toESM(require("fs"));
+var fs8 = __toESM(require("fs"));
 var os = __toESM(require("os"));
-var path5 = __toESM(require("path"));
+var path6 = __toESM(require("path"));
 
 // src/config/inputs.ts
 var TASKS = ["code-review", "security", "quality", "tests", "bug-fix", "develop", "docs", "explain", "analyze"];
@@ -84,12 +84,13 @@ function readInputs(env = process.env) {
     model: raw("model", "auto"),
     reviewLevel: choice("review_level", ["basic", "standard", "comprehensive"], "standard"),
     language: raw("language", "en").slice(0, 30),
-    maxIterations: int("max_iterations", 8, 1, 30),
-    maxRequests: int("max_requests", 10, 1, 100),
+    maxIterations: int("max_iterations", 20, 1, 60),
+    maxRequests: int("max_requests", 25, 1, 100),
     maxCredits: int("max_credits", 20, 0, 1e5),
-    timeoutMinutes: int("timeout_minutes", 15, 1, 60),
+    timeoutMinutes: int("timeout_minutes", 20, 1, 60),
     runTests: bool("run_tests", false),
     testCommand: raw("test_command"),
+    targetBranch: raw("target_branch"),
     createPr: bool("create_pull_request", false),
     allowSensitive: bool("allow_sensitive_changes", false),
     allowForkReview: bool("allow_fork_review", false),
@@ -131,6 +132,7 @@ function readContext(inputs, env = process.env) {
     actor: payload.sender?.login ?? env.GITHUB_ACTOR ?? "",
     senderIsBot: payload.sender?.type === "Bot",
     headMessage: payload.head_commit?.message ?? "",
+    ref: env.GITHUB_REF ?? "",
     refName: env.GITHUB_REF_NAME ?? "",
     defaultBranch: payload.repository?.default_branch ?? "main",
     runId,
@@ -235,11 +237,11 @@ var GitHub = class {
   token;
   repo;
   base;
-  async call(method, path6, body) {
+  async call(method, path7, body) {
     for (let attempt = 0; ; attempt++) {
       let res;
       try {
-        res = await request(`${this.base}/repos/${this.repo}${path6}`, { method, body, timeoutMs: 3e4, headers: {
+        res = await request(`${this.base}/repos/${this.repo}${path7}`, { method, body, timeoutMs: 3e4, headers: {
           Authorization: `Bearer ${this.token}`,
           Accept: "application/vnd.github+json",
           "X-GitHub-Api-Version": "2022-11-28",
@@ -261,13 +263,13 @@ var GitHub = class {
         continue;
       }
       const hint = res.status === 403 || res.status === 404 ? ' (check the "permissions" block of the workflow)' : "";
-      throw new HttpError(res.status, `GitHub ${method} ${path6.split("?")[0]} : HTTP ${res.status} ${res.data?.message ?? ""}${hint}`);
+      throw new HttpError(res.status, `GitHub ${method} ${path7.split("?")[0]} : HTTP ${res.status} ${res.data?.message ?? ""}${hint}`);
     }
   }
-  async paginate(path6, maxPages = 3) {
+  async paginate(path7, maxPages = 3) {
     const all = [];
     for (let page2 = 1; page2 <= maxPages; page2++) {
-      const items = await this.call("GET", `${path6}${path6.includes("?") ? "&" : "?"}per_page=100&page=${page2}`);
+      const items = await this.call("GET", `${path7}${path7.includes("?") ? "&" : "?"}per_page=100&page=${page2}`);
       all.push(...items);
       if (items.length < 100) {
         break;
@@ -297,10 +299,16 @@ var GitHub = class {
       throw e;
     }
   }
-  async fileContent(path6, ref) {
+  async fileContent(path7, ref) {
     try {
-      const r = await this.call("GET", `/contents/${path6.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`);
-      return r && r.encoding === "base64" ? Buffer.from(r.content, "base64").toString("utf8") : null;
+      const r = await this.call("GET", `/contents/${path7.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`);
+      if (!r || Array.isArray(r)) {
+        return null;
+      }
+      if (r.encoding === "base64") {
+        return Buffer.from(r.content, "base64").toString("utf8");
+      }
+      return r.sha ? Buffer.from((await this.call("GET", `/git/blobs/${r.sha}`)).content, "base64").toString("utf8") : null;
     } catch (e) {
       if (e.status === 404) {
         return null;
@@ -391,9 +399,9 @@ var Mindus = class {
   tokens = 0;
   model = "";
   limits = { input: 6e3, output: 1024 };
-  async call(method, path6, body, timeoutMs = 9e4) {
+  async call(method, path7, body, timeoutMs = 9e4) {
     let res;
-    res = await request(`${this.url}/api/v1${path6}`, { method, body, timeoutMs, headers: {
+    res = await request(`${this.url}/api/v1${path7}`, { method, body, timeoutMs, headers: {
       Authorization: `Bearer ${this.key}`,
       Accept: "application/json",
       "Content-Type": "application/json",
@@ -417,16 +425,16 @@ var Mindus = class {
     );
   }
   /** Nouvelles tentatives : limites passagères et pannes. Jamais après un délai dépassé sur un POST (double débit possible). */
-  async retrying(method, path6, body) {
+  async retrying(method, path7, body) {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.call(method, path6, body);
+        return await this.call(method, path7, body);
       } catch (e) {
         const err = e;
         const limited = err.status === 429 && WAITABLE.includes(err.code);
         const down = [502, 503, 504].includes(err.status) || err.code === "NETWORK";
         const delay = err.retryAfter ? err.retryAfter * 1e3 : 1e3 * 2 ** attempt;
-        if (attempt >= 3 || !(limited || down) || delay > 65e3 || Date.now() + delay >= this.budget.deadline) {
+        if (attempt >= (limited ? 8 : 3) || !(limited || down) || delay > 65e3 || Date.now() + delay >= this.budget.deadline) {
           throw e;
         }
         await this.wait(delay);
@@ -544,7 +552,7 @@ function toMarkdown(r) {
   const list = (items, max = 50) => items.slice(0, max).map((i) => `- ${i}`).join("\n") + (items.length > max ? `
 - \u2026 ${items.length - max} more` : "");
   const parts = [
-    `## Mindus Forge \u2014 ${r.task}: **${r.status}**`,
+    `## Mindus Forge \u2014 ${r.task}: **${r.status}**${r.outcome ? ` (${r.outcome.replace(/_/g, " ")})` : ""}`,
     `| | |
 |---|---|
 | Task id | \`${r.taskId}\` |
@@ -569,6 +577,9 @@ function toMarkdown(r) {
   if (r.notes.length) {
     parts.push("### Notes\n\n" + list(r.notes.map((x) => sanitize(x, 500))));
   }
+  if (r.tests && (r.tests.status === "failed" || r.tests.status === "error")) {
+    parts.push("<details><summary>Test output (end)</summary>\n\n```text\n" + redact(r.tests.output.slice(-5e3)).replace(/```/g, "'''") + "\n```\n\n</details>");
+  }
   return parts.filter(Boolean).join("\n\n");
 }
 function toRun(r, runUrl) {
@@ -580,7 +591,7 @@ function toRun(r, runUrl) {
     run_url: runUrl,
     pr_url: r.prUrl,
     model: r.model,
-    summary: sanitize(r.summary, 4e3),
+    summary: sanitize((r.outcome ? `[${r.outcome.replace(/_/g, " ")}] ` : "") + r.summary, 4e3),
     requests: r.requests,
     credits_charged: r.credits,
     tokens: r.tokens,
@@ -639,7 +650,7 @@ function toFindings(data) {
     category: f.category ? String(f.category).slice(0, 40) : void 0
   }));
 }
-var ACTIONS = ["plan", "list_files", "read_file", "search", "edit_file", "write_file", "delete_file", "run_tests", "finish"];
+var ACTIONS = ["plan", "list_files", "read_file", "search", "edit_file", "write_file", "append_file", "rename_file", "delete_file", "run_tests", "test_log", "finish"];
 function parseAction(reply) {
   const m = /<action\s+name="([a-z_]+)"(?:\s+path="([^"\n]*)")?\s*(?:\/>|>\n?([\s\S]*?)\n?<\/action>)/.exec(reply);
   return m && ACTIONS.includes(m[1]) ? { name: m[1], path: m[2], body: m[3] ?? "" } : void 0;
@@ -660,10 +671,15 @@ new text
 >>>>>>> REPLACE
 </action>
 <action name="write_file" path="src/new">full content</action>
+<action name="append_file" path="src/new">next part</action>
+<action name="rename_file" path="src/old">src/new_name</action>   (then update every import)
 <action name="delete_file" path="src/x"/>
 <action name="run_tests"/>
+<action name="test_log">200</action>   (full test output from line 200)
 <action name="finish">what changed and why; what remains unresolved</action>
-Read a file before editing it. Make small changes consistent with the project conventions. Never claim tests passed unless run_tests showed it.`;
+Existing files may and should be modified, rewritten, renamed or deleted when the task requires it. Read a file before changing it.
+Your answer is limited in length: prefer edit_file; to rewrite a long file, write_file the first part then append_file the rest.
+Keep unrelated code and follow the project conventions. Never claim tests passed unless run_tests showed it.`;
 
 // src/utils/actions.ts
 var fs2 = __toESM(require("fs"));
@@ -1114,10 +1130,10 @@ var fs4 = __toESM(require("fs"));
 var path2 = __toESM(require("path"));
 function safeEnv(env = process.env) {
   const blocked = /^(INPUT_|ACTIONS_|MINDUS|STATE_|NODE_OPTIONS$|NODE_TEST_CONTEXT$)|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE_KEY|^GITHUB_(ENV|OUTPUT|PATH|STEP_SUMMARY|STATE|EVENT_PATH)$/i;
-  return { ...Object.fromEntries(Object.entries(env).filter(([k]) => !blocked.test(k))), CI: "true" };
+  return { ...Object.fromEntries(Object.entries(env).filter(([k]) => !blocked.test(k))), CI: "true", PYTHONDONTWRITEBYTECODE: "1" };
 }
 function exec(command, cwd, timeoutMs) {
-  return new Promise((resolve) => {
+  return new Promise((resolve2) => {
     const posix2 = process.platform !== "win32";
     const child = (0, import_child_process.spawn)(command, { cwd, shell: true, env: safeEnv(), detached: posix2, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "", output = "", timedOut = false;
@@ -1145,14 +1161,14 @@ function exec(command, cwd, timeoutMs) {
     }, timeoutMs);
     child.on("error", (e) => {
       clearTimeout(timer);
-      resolve({ code: null, stdout, output: e.message, timedOut });
+      resolve2({ code: null, stdout, output: e.message, timedOut });
     });
     child.on("close", (code) => {
       clearTimeout(timer);
       if (posix2) {
         kill();
       }
-      resolve({ code, stdout, output, timedOut });
+      resolve2({ code, stdout, output, timedOut });
     });
   });
 }
@@ -1190,13 +1206,23 @@ var count = (text, ...patterns) => {
   }
   return null;
 };
+function digest(output, max) {
+  if (output.length <= max) {
+    return output;
+  }
+  const signal = output.split("\n").filter((l) => /^(FAILED|ERROR|E\s|not ok|✗|✖|Traceback)|Error:|Exception:|assert|:\d+: /i.test(l)).join("\n");
+  const head = signal.slice(0, Math.floor(max * 0.35));
+  return `${head}
+[... full log: action test_log ...]
+${output.slice(-(max - head.length - 40))}`;
+}
 async function runTests(root, command, timeoutMs) {
   const cmd = command || detectTestCommand(root);
   if (!cmd) {
     return { status: "not_run", command: "", passed: null, failed: null, output: "No test command detected." };
   }
   const r = await exec(cmd, root, timeoutMs);
-  const output = redact(r.output).slice(-6e3);
+  const output = redact(r.output).slice(-5e5);
   let passed = count(r.output, /^(?:# |ℹ )pass (\d+)/gm, /(\d+) passed/g, /(\d+) passing/g);
   let failed = count(r.output, /^(?:# |ℹ )fail (\d+)/gm, /(\d+) failed/g, /(\d+) failing/g, /failures=(\d+)/g);
   const ran = /^Ran (\d+) tests?/m.exec(r.output);
@@ -1204,7 +1230,8 @@ async function runTests(root, command, timeoutMs) {
     passed = Number(ran[1]);
     failed = 0;
   }
-  const status = r.timedOut || r.code === null || r.code === 126 || r.code === 127 ? "error" : r.code === 0 ? "passed" : "failed";
+  const broken = r.code !== 0 && (/No module named ['"]?pytest\b/.test(r.output) || /pytest/.test(cmd) && r.code === 5);
+  const status = r.timedOut || r.code === null || r.code === 126 || r.code === 127 || broken ? "error" : r.code === 0 ? "passed" : "failed";
   return { status, command: cmd, passed, failed, output: r.timedOut ? `Timed out.
 ${output}` : output };
 }
@@ -1292,19 +1319,41 @@ function page(text, from, size) {
 [truncated: lines ${start}-${next - 1} of ${lines.length} shown; read_file again with body ${next} for the rest]` : chunk;
 }
 async function runAgent(inputs, task, prompt, mindus, ws, deadline) {
+  const test = () => runTests(ws.root, inputs.testCommand, Math.max(1e3, deadline - Date.now()));
   const sys = system(inputs, `${GOALS[task]}
 ${AGENT_PROTOCOL}`);
   const budget = mindus.inputChars(sys);
   const share = (part) => Math.floor(budget * part);
-  const limit = share(0.3);
-  const request2 = `Task: ${task}
-${untrusted("task description", prompt.slice(0, share(0.2)))}
-` + untrusted("repository overview", describe(overview(ws.root), share(0.25)).slice(0, share(0.25)));
-  const history = [{ role: "user", content: request2 }];
-  const result = { completed: false, summary: "", plan: "", reads: [] };
-  let invalid = 0;
+  const limit = share(0.28);
+  const result = { completed: false, summary: "", plan: "", reads: [], blocked: [] };
+  let invalid = 0, rejectedFinish = -1, changeCount = 0;
+  const seen = /* @__PURE__ */ new Map();
+  let failing = "";
+  if (inputs.runTests) {
+    result.baseline = await test();
+    info(`Tests before changes: ${result.baseline.status}`);
+    if (result.baseline.status === "failed") {
+      failing = untrusted("tests before any change (failing)", digest(result.baseline.output, share(0.12)));
+    }
+  }
+  const room = share(failing ? 0.13 : 0.25);
+  const first = [
+    `Task: ${task}`,
+    untrusted("task description", prompt.slice(0, share(0.2))),
+    untrusted("repository overview", describe(overview(ws.root), room).slice(0, room)),
+    failing
+  ].filter(Boolean).join("\n");
+  const history = [{ role: "user", content: first }];
+  const ledger = () => [
+    result.plan && `Plan: ${result.plan}`,
+    result.reads.length && `Already read: ${[...new Set(result.reads)].join(", ")}`,
+    ws.list().length && `Already changed: ${ws.list().map((c) => c.path + (c.after === null ? " (deleted)" : "")).join(", ")}`
+  ].filter(Boolean).join("\n").slice(0, share(0.08));
   for (let i = 0; i < inputs.maxIterations; i++) {
     let reply;
+    const notes = ledger();
+    history[0] = { role: "user", content: notes ? `${first}
+${untrusted("progress so far", notes)}` : first };
     try {
       reply = await mindus.chat(sys, trim(history, budget));
     } catch (e) {
@@ -1312,18 +1361,20 @@ ${untrusted("task description", prompt.slice(0, share(0.2)))}
         throw e;
       }
       result.stopReason = e.message;
+      result.limited = e instanceof BudgetError || /limit|quota|credits/i.test(result.stopReason);
       return result;
     }
-    history.push({ role: "assistant", content: reply.slice(0, share(0.2)) || "(empty)" });
+    history.push({ role: "assistant", content: reply.slice(0, share(0.17)) || "(empty)" });
     const action = parseAction(reply);
     if (!action) {
-      if (++invalid >= 2) {
+      if (++invalid >= 3) {
         result.stopReason = "The model did not follow the action protocol.";
         return result;
       }
-      history.push({ role: "user", content: "Reply with exactly one <action>." });
+      history.push({ role: "user", content: /<action\s/.test(reply) && !/<\/action>|\/>/.test(reply) ? "Your answer was cut before </action>. Nothing was applied. Send a smaller change: edit_file, or write_file for the first part then append_file." : "Reply with exactly one <action>." });
       continue;
     }
+    invalid = 0;
     info(`Agent ${i + 1}/${inputs.maxIterations} : ${action.name} ${action.path ?? ""}`);
     let out;
     try {
@@ -1332,56 +1383,179 @@ ${untrusted("task description", prompt.slice(0, share(0.2)))}
           result.plan = action.body;
           out = "Plan recorded. Continue.";
           break;
-        case "finish":
+        case "finish": {
+          if (inputs.runTests && ws.list().length) {
+            result.tests ??= await test();
+            if (result.tests.status === "failed" && rejectedFinish !== changeCount) {
+              rejectedFinish = changeCount;
+              out = `NOT finished: the tests fail. Fix the cause, then finish.
+${digest(result.tests.output, limit - 200)}`;
+              break;
+            }
+          }
           result.completed = true;
           result.summary = action.body;
           return result;
+        }
         case "list_files":
           out = overview(ws.root).files.join("\n");
           break;
         case "search":
           out = search(ws.root, action.body.trim()).join("\n") || "No match.";
           break;
-        case "read_file":
-          out = page(ws.read(action.path ?? ""), parseInt(action.body, 10), limit - 200);
-          result.reads.push(ws.check(action.path));
+        case "read_file": {
+          const clean = ws.check(action.path ?? ""), from = parseInt(action.body, 10) || 1;
+          out = page(ws.read(clean), from, limit - 200);
+          result.reads.push(clean);
+          const cut = /\[truncated: lines \d+-(\d+) of/.exec(out);
+          if (from <= (seen.get(clean) ?? 0) + 1) {
+            seen.set(clean, Math.max(seen.get(clean) ?? 0, cut ? Number(cut[1]) : Infinity));
+          }
           break;
-        case "write_file":
-          ws.write(action.path ?? "", action.body.endsWith("\n") ? action.body : action.body + "\n");
-          result.tests = void 0;
+        }
+        case "write_file": {
+          const clean = ws.check(action.path ?? "");
+          ws.writable(clean);
+          if (ws.exists(clean) && seen.get(clean) !== Infinity) {
+            throw new Error(`Read all of ${clean} with read_file (every page) before replacing it, or use edit_file.`);
+          }
+          ws.write(clean, action.body.endsWith("\n") ? action.body : action.body + "\n");
+          seen.set(clean, Infinity);
           out = "Written.";
           break;
+        }
+        case "append_file": {
+          ws.append(action.path ?? "", action.body.endsWith("\n") ? action.body : action.body + "\n");
+          const lines = ws.read(action.path).split("\n");
+          out = `Appended. The file now has ${lines.length - 1} lines and ends with:
+${lines.slice(-6).join("\n")}`;
+          break;
+        }
+        case "rename_file": {
+          const from = action.path ?? "", to = action.body.trim();
+          ws.rename(from, to);
+          seen.set(ws.check(to), seen.get(ws.check(from)) ?? 0);
+          const stem = from.split("/").pop().replace(/\.[^.]+$/, "");
+          out = `Renamed. Update the references to "${stem}":
+${search(ws.root, stem).join("\n") || "none found"}`;
+          break;
+        }
         case "edit_file":
           ws.edit(action.path ?? "", parseEdits(action.body));
-          result.tests = void 0;
           out = "Edited.";
           break;
         case "delete_file":
           ws.delete(action.path ?? "");
-          result.tests = void 0;
           out = "Deleted.";
           break;
+        case "test_log": {
+          const last = result.tests ?? result.baseline;
+          out = last ? page(last.output, parseInt(action.body, 10), limit - 200) : "No test has been run.";
+          break;
+        }
         default:
           if (!inputs.runTests) {
             out = "Test execution is disabled for this workflow (run_tests: false).";
             break;
           }
-          result.tests = await runTests(ws.root, inputs.testCommand, Math.max(1e3, deadline - Date.now()));
+          result.tests = await test();
           out = `${result.tests.status}
-${result.tests.output}`;
+${digest(result.tests.output, limit - 100)}`;
+      }
+      if (["write_file", "append_file", "edit_file", "delete_file", "rename_file"].includes(action.name)) {
+        result.tests = void 0;
+        changeCount++;
       }
     } catch (e) {
-      out = `ERROR: ${e.message}`;
+      const message = e.message;
+      if (/^(Protected file|Modification forbidden)/.test(message)) {
+        result.blocked.push(message);
+      }
+      out = `ERROR: ${message}`;
     }
     history.push({ role: "user", content: untrusted(`result of ${action.name}`, out.slice(0, limit)) });
   }
   result.stopReason = `Iteration limit reached (${inputs.maxIterations}).`;
+  result.limited = true;
   return result;
 }
 
 // src/modifications/workspace.ts
 var fs6 = __toESM(require("fs"));
 var path4 = __toESM(require("path"));
+
+// src/utils/merge.ts
+var toLf = (text) => text.replace(/\r\n/g, "\n");
+var usesCrlf = (text) => text.includes("\r\n");
+var withEol = (text, crlf) => crlf ? toLf(text).replace(/\n/g, "\r\n") : toLf(text);
+var sameText = (a, b) => a === null || b === null ? a === b : toLf(a) === toLf(b);
+function hunks(base, next) {
+  let head = 0;
+  while (head < base.length && head < next.length && base[head] === next[head]) {
+    head++;
+  }
+  let tail = 0;
+  while (tail < base.length - head && tail < next.length - head && base[base.length - 1 - tail] === next[next.length - 1 - tail]) {
+    tail++;
+  }
+  const a = base.slice(head, base.length - tail), b = next.slice(head, next.length - tail);
+  if ((a.length + 1) * (b.length + 1) > 3e7) {
+    return void 0;
+  }
+  const width = b.length + 1;
+  const lcs = new Uint32Array((a.length + 1) * width);
+  for (let i2 = a.length - 1; i2 >= 0; i2--) {
+    for (let j2 = b.length - 1; j2 >= 0; j2--) {
+      lcs[i2 * width + j2] = a[i2] === b[j2] ? lcs[(i2 + 1) * width + j2 + 1] + 1 : Math.max(lcs[(i2 + 1) * width + j2], lcs[i2 * width + j2 + 1]);
+    }
+  }
+  const out = [];
+  let i = 0, j = 0, open;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) {
+      open = void 0;
+      i++;
+      j++;
+      continue;
+    }
+    if (!open) {
+      open = { start: head + i, end: head + i, lines: [] };
+      out.push(open);
+    }
+    if (j >= b.length || i < a.length && lcs[(i + 1) * width + j] >= lcs[i * width + j + 1]) {
+      i++;
+      open.end = head + i;
+    } else {
+      open.lines.push(b[j]);
+      j++;
+    }
+  }
+  return out;
+}
+function merge3(base, ours, theirs) {
+  const baseLines = toLf(base).split("\n");
+  const a = hunks(baseLines, toLf(ours).split("\n")), b = hunks(baseLines, toLf(theirs).split("\n"));
+  if (!a || !b) {
+    return void 0;
+  }
+  const all = [...a];
+  for (const h of b) {
+    const clash = a.find((x) => x.start <= h.end && h.start <= x.end);
+    if (!clash) {
+      all.push(h);
+    } else if (clash.start !== h.start || clash.end !== h.end || clash.lines.join("\n") !== h.lines.join("\n")) {
+      return void 0;
+    }
+  }
+  all.sort((x, y) => y.start - x.start || y.end - x.end);
+  const out = [...baseLines];
+  for (const h of all) {
+    out.splice(h.start, h.end - h.start, ...h.lines);
+  }
+  return withEol(out.join("\n"), usesCrlf(theirs));
+}
+
+// src/modifications/workspace.ts
 var NEVER = /^(\.git|\.github)(\/|$)|(^|\/)action\.ya?ml$|(^|\/)(node_modules)\//i;
 var NEEDS_APPROVAL = /(^|\/)(package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml|Dockerfile[^/]*|docker-compose[^/]*|Makefile|requirements[^/]*\.txt|pyproject\.toml|setup\.(py|cfg)|conftest\.py|go\.(mod|sum)|Cargo\.(toml|lock)|Jenkinsfile|\.gitlab-ci\.yml|\.gitmodules|\.gitattributes)$|\.(sh|ps1|bat|cmd)$|(^|\/)[^/]+\.config\.[cm]?[jt]s$/i;
 var Workspace = class {
@@ -1431,8 +1605,9 @@ var Workspace = class {
   }
   read(rel) {
     const clean = this.check(rel);
-    const text = fs6.readFileSync(path4.join(this.root, clean), "utf8");
-    if (text.length > 2e5 || text.includes("\0")) {
+    const bytes = fs6.readFileSync(path4.join(this.root, clean));
+    const text = bytes.toString("utf8");
+    if (text.length > 2e5 || text.includes("\0") || !Buffer.from(text, "utf8").equals(bytes)) {
       throw new Error(`File too large or binary: ${clean}`);
     }
     return text;
@@ -1442,8 +1617,12 @@ var Workspace = class {
     const exists = fs6.existsSync(full);
     const executable = exists && process.platform !== "win32" && !!(fs6.statSync(full).mode & 73);
     const before = this.changes.has(rel) ? this.changes.get(rel).before : exists ? fs6.readFileSync(full, "utf8") : null;
-    if (this.changes.size >= 30 && !this.changes.has(rel)) {
-      throw new Error("Too many modified files (30 maximum).");
+    if (this.changes.size >= 100 && !this.changes.has(rel)) {
+      throw new Error("Too many modified files (100 maximum).");
+    }
+    const hidden = (t) => (t ?? "").split("[REDACTED]").length;
+    if (after !== null && hidden(after) > hidden(before)) {
+      throw new Error(`Refused: the new content of ${rel} contains "[REDACTED]", a value hidden from you. Use edit_file on lines that do not contain it.`);
     }
     if (after === null) {
       fs6.rmSync(full);
@@ -1461,25 +1640,61 @@ var Workspace = class {
     if (content.length > 2e5) {
       throw new Error("Content too large.");
     }
-    this.apply(this.writable(rel), content);
+    const clean = this.writable(rel);
+    const crlf = this.exists(clean) && usesCrlf(this.read(clean));
+    this.apply(clean, withEol(content, crlf));
+  }
+  exists(rel) {
+    return fs6.existsSync(path4.join(this.root, this.check(rel)));
+  }
+  append(rel, content) {
+    const clean = this.writable(rel);
+    const text = this.read(clean);
+    this.write(clean, toLf(text) + content);
+  }
+  /** Renomme un fichier (publié comme suppression + création). La destination ne doit pas exister. */
+  rename(from, to) {
+    const source = this.writable(from), target = this.writable(to.trim());
+    const text = this.read(source);
+    if (this.exists(target)) {
+      throw new Error(`Destination already exists: ${target}`);
+    }
+    const mode = fs6.statSync(path4.join(this.root, source)).mode;
+    this.apply(target, text);
+    fs6.chmodSync(path4.join(this.root, target), mode);
+    const change = this.changes.get(target);
+    if (change) {
+      change.executable = !!(mode & 73);
+    }
+    this.apply(source, null);
   }
   edit(rel, edits) {
     const clean = this.writable(rel);
-    let text = this.read(clean);
+    const original = this.read(clean);
+    let text = toLf(original);
     if (!edits.length) {
       throw new Error("No valid SEARCH/REPLACE block.");
     }
     for (const e of edits) {
-      const first = text.indexOf(e.search);
-      if (!e.search || first < 0) {
-        throw new Error(`SEARCH text not found in ${clean}.`);
+      let search2 = toLf(e.search);
+      let first = text.indexOf(search2);
+      if (search2 && first < 0) {
+        const wanted = search2.split("\n").map((l) => l.trimEnd()), lines = text.split("\n");
+        const hits = lines.map((_, i) => i).filter((i) => wanted.every((w, k) => lines[i + k]?.trimEnd() === w));
+        if (hits.length === 1) {
+          search2 = lines.slice(hits[0], hits[0] + wanted.length).join("\n");
+          first = lines.slice(0, hits[0]).join("\n").length + (hits[0] ? 1 : 0);
+        }
       }
-      if (text.indexOf(e.search, first + 1) >= 0) {
-        throw new Error(`Ambiguous SEARCH text in ${clean}.`);
+      if (!search2 || first < 0) {
+        throw new Error(`SEARCH text not found in ${clean}. Read the file again and copy the text exactly.`);
       }
-      text = text.slice(0, first) + e.replace + text.slice(first + e.search.length);
+      if (text.indexOf(search2, first + 1) >= 0) {
+        throw new Error(`Ambiguous SEARCH text in ${clean}. Include more surrounding lines.`);
+      }
+      text = text.slice(0, first) + toLf(e.replace) + text.slice(first + search2.length);
     }
-    this.apply(clean, text);
+    this.apply(clean, withEol(text, usesCrlf(original)));
   }
   delete(rel) {
     const clean = this.writable(rel);
@@ -1518,15 +1733,28 @@ ${hunk.join("\n")}
 };
 
 // src/modifications/publish.ts
-async function publishPullRequest(github, ctx, changes, title, body) {
-  const base = ctx.pr ? ctx.pr.headRef : ctx.event === "issue_comment" || ctx.event === "issues" ? ctx.defaultBranch : ctx.refName || ctx.defaultBranch;
-  const branch = ctx.issue ? `mindus-forge/issue-${ctx.issue}` : `mindus-forge/${ctx.task}-${ctx.runId}-${ctx.runAttempt}`;
+var START = "<!-- mindus-forge:start -->";
+var END = "<!-- mindus-forge:end -->";
+function targetBranch(ctx, checkout, override) {
+  if (ctx.pr) {
+    return ctx.pr.headRef;
+  }
+  const fromEvent = ctx.event === "issues" || ctx.event === "issue_comment" ? ctx.defaultBranch : ctx.ref.startsWith("refs/heads/") ? ctx.refName : "";
+  const branch = override || checkout.branch || fromEvent;
+  if (!branch) {
+    throw new Error('Cannot determine the target branch (detached checkout): set the "target_branch" input.');
+  }
+  return branch;
+}
+var encodeRef = (name) => name.split("/").map(encodeURIComponent).join("/");
+async function publishPullRequest(github, ctx, checkout, base, changes, title, body, draft) {
+  let branch = ctx.issue ? `mindus-forge/issue-${ctx.issue}` : `mindus-forge/${ctx.task}-${ctx.runId}-${ctx.runAttempt}`;
   if (branch === base || branch === ctx.defaultBranch) {
     throw new Error("Refused: the working branch cannot be the target branch.");
   }
   const ref = async (name) => {
     try {
-      return (await github.call("GET", `/git/ref/heads/${name.split("/").map(encodeURIComponent).join("/")}`)).object.sha;
+      return (await github.call("GET", `/git/ref/heads/${encodeRef(name)}`)).object.sha;
     } catch (e) {
       if (e.status === 404) {
         return void 0;
@@ -1534,46 +1762,138 @@ async function publishPullRequest(github, ctx, changes, title, body) {
       throw e;
     }
   };
-  const existing = await ref(branch);
-  const parent = existing ?? await ref(base);
-  if (!parent) {
-    throw new Error(`Branch "${base}" not found.`);
-  }
-  for (const c of changes) {
-    const remote = await github.fileContent(c.path, parent);
-    if (remote !== c.before) {
-      throw new Error(`"${c.path}" changed on "${existing ? branch : base}": publication cancelled.`);
+  const commitOn = async (parent, files) => {
+    const tree = [];
+    for (const c of files) {
+      const sha = c.after === null ? null : (await github.call("POST", "/git/blobs", { content: c.after, encoding: "utf-8" })).sha;
+      tree.push({ path: c.path, mode: c.executable ? "100755" : "100644", type: "blob", sha });
     }
-  }
-  const tree = [];
-  for (const c of changes) {
-    const sha = c.after === null ? null : (await github.call("POST", "/git/blobs", { content: c.after, encoding: "utf-8" })).sha;
-    tree.push({ path: c.path, mode: c.executable ? "100755" : "100644", type: "blob", sha });
-  }
-  const baseTree = (await github.call("GET", `/git/commits/${parent}`)).tree.sha;
-  const newTree = (await github.call("POST", "/git/trees", { base_tree: baseTree, tree })).sha;
-  const commit = (await github.call("POST", "/git/commits", { message: `${title}
+    const baseTree = (await github.call("GET", `/git/commits/${parent}`)).tree.sha;
+    const newTree = (await github.call("POST", "/git/trees", { base_tree: baseTree, tree })).sha;
+    return (await github.call("POST", "/git/commits", { message: `${title}
 
 [mindus-forge]`, tree: newTree, parents: [parent] })).sha;
-  if (existing) {
-    await github.call("PATCH", `/git/refs/heads/${branch}`, { sha: commit, force: false });
-  } else {
-    await github.call("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: commit });
+  };
+  let conflicts = [], merged = [];
+  for (let attempt = 0; ; attempt++) {
+    const existing = await ref(branch);
+    const baseHead = await ref(base);
+    if (!baseHead) {
+      throw new Error(`Branch "${base}" not found on GitHub. Push it first, or set "target_branch".`);
+    }
+    const parent = existing ?? baseHead;
+    const toCommit = [];
+    conflicts = [];
+    merged = [];
+    for (const c of changes) {
+      const current = await github.fileContent(c.path, parent);
+      if (sameText(current, c.after)) {
+        continue;
+      }
+      if (sameText(current, c.before)) {
+        toCommit.push(c.after === null || current === null ? c : { ...c, after: withEol(c.after, usesCrlf(current)) });
+        continue;
+      }
+      const result = current !== null && c.before !== null && c.after !== null ? merge3(c.before, c.after, current) : void 0;
+      if (result === void 0) {
+        conflicts.push(c.path);
+      } else {
+        merged.push(c.path);
+        toCommit.push({ ...c, after: result });
+      }
+    }
+    if (conflicts.length) {
+      const clean = checkout.sha && (await Promise.all(changes.map(async (c) => sameText(await github.fileContent(c.path, checkout.sha), c.before)))).every(Boolean);
+      if (!clean) {
+        throw new Error(`Conflict on ${conflicts.map((p) => `"${p}"`).join(", ")} between the agent's changes and "${existing ? branch : base}" (initial commit ${checkout.sha?.slice(0, 7) ?? "unknown"}, current ${parent.slice(0, 7)}). The files were changed remotely, or by an earlier workflow step without being committed. Nothing was published: apply the patch manually.`);
+      }
+      branch = `${branch}-conflict-${ctx.runId}`;
+      await github.call("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: await commitOn(checkout.sha, changes) });
+      break;
+    }
+    if (!toCommit.length) {
+      if (existing) {
+        break;
+      }
+      throw new Error(`Nothing to publish: "${base}" already contains these changes.`);
+    }
+    const commit = await commitOn(parent, toCommit);
+    try {
+      if (existing) {
+        await github.call("PATCH", `/git/refs/heads/${encodeRef(branch)}`, { sha: commit, force: false });
+      } else {
+        await github.call("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: commit });
+      }
+      break;
+    } catch (e) {
+      if (e.status !== 422 || attempt >= 2) {
+        throw e;
+      }
+    }
   }
+  const notes = [
+    conflicts.length ? `> \u26A0\uFE0F **Merge conflict to resolve**: ${conflicts.map((p) => `\`${p}\``).join(", ")} changed on \`${base}\` during the run.` : "",
+    merged.length ? `Changes made by others were preserved and merged in: ${merged.map((p) => `\`${p}\``).join(", ")}.` : ""
+  ].filter(Boolean).join("\n\n");
+  const section = [START, notes, body, END].filter(Boolean).join("\n\n");
   const owner = ctx.repo.split("/")[0];
   const open = await github.call("GET", `/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`);
   if (open.length) {
-    await github.call("PATCH", `/pulls/${open[0].number}`, { body });
-    return open[0].html_url;
+    const old = String(open[0].body ?? "");
+    const from = old.indexOf(START), to = old.indexOf(END);
+    const next = from >= 0 && to > from ? old.slice(0, from) + section + old.slice(to + END.length) : [old, section].filter(Boolean).join("\n\n");
+    await github.call("PATCH", `/pulls/${open[0].number}`, { body: next.slice(0, 65e3) });
+    return { url: open[0].html_url, base, branch, conflicts, merged };
   }
+  const create = async (asDraft) => (await github.call("POST", "/pulls", { title, body: section, head: branch, base, draft: asDraft })).html_url;
   try {
-    return (await github.call("POST", "/pulls", { title, body, head: branch, base })).html_url;
+    const wantDraft = draft || conflicts.length > 0;
+    const url = await create(wantDraft).catch((e) => {
+      if (wantDraft && e.status === 422) {
+        return create(false);
+      }
+      throw e;
+    });
+    return { url, base, branch, conflicts, merged };
   } catch (e) {
     if (e.status === 403) {
       throw new Error(`Branch "${branch}" was pushed, but the pull request was refused: enable "Allow GitHub Actions to create and approve pull requests" in the repository settings.`);
     }
     throw e;
   }
+}
+
+// src/github/checkout.ts
+var fs7 = __toESM(require("fs"));
+var path5 = __toESM(require("path"));
+function readCheckout(root) {
+  const read = (file) => {
+    try {
+      return fs7.readFileSync(file, "utf8").trim();
+    } catch {
+      return void 0;
+    }
+  };
+  let dir = path5.join(root, ".git");
+  const pointer = read(dir);
+  if (pointer?.startsWith("gitdir: ")) {
+    dir = path5.resolve(root, pointer.slice(8));
+  }
+  const head = read(path5.join(dir, "HEAD"));
+  if (!head) {
+    return {};
+  }
+  if (/^[0-9a-f]{40}$/i.test(head)) {
+    return { sha: head };
+  }
+  const ref = /^ref: (refs\/heads\/(.+))$/.exec(head);
+  if (!ref || ref[1].includes("..")) {
+    return {};
+  }
+  const common = read(path5.join(dir, "commondir"));
+  const refs = common ? path5.resolve(dir, common) : dir;
+  const sha = read(path5.join(refs, ref[1])) ?? read(path5.join(refs, "packed-refs"))?.split("\n").find((l) => l.endsWith(` ${ref[1]}`))?.split(" ")[0];
+  return { branch: ref[2], sha };
 }
 
 // src/index.ts
@@ -1649,6 +1969,7 @@ async function developmentTask(inputs, ctx, root, mindus, github, report, deadli
   if (!ctx.prompt.trim()) {
     throw new ConfigError(`Task "${ctx.task}" needs the "prompt" input (or an issue / a comment).`);
   }
+  const checkout = readCheckout(root);
   const ws = new Workspace(root, { docsOnly: ctx.task === "docs", allowSensitive: inputs.allowSensitive });
   const result = await runAgent(inputs, ctx.task, ctx.prompt, mindus, ws, deadline);
   const changes = ws.list();
@@ -1667,19 +1988,24 @@ async function developmentTask(inputs, ctx, root, mindus, github, report, deadli
   if (result.stopReason) {
     report.notes.push(`Task NOT completed: ${result.stopReason}`);
   }
+  if (result.baseline) {
+    report.notes.push(`Tests before the changes: ${testLine(result.baseline)}.`);
+  }
+  report.notes.push(...[...new Set(result.blocked)]);
   report.summary = result.summary || (changes.length ? "Partial changes." : "No change was made.");
-  const tested = !report.tests || report.tests.status === "passed" || report.tests.status === "not_run";
-  report.status = result.completed && changes.length && tested ? "success" : "partial";
+  const tests = report.tests?.status;
+  report.outcome = changes.length && tests === "failed" ? "tests_failed" : !result.completed || !changes.length ? result.limited ? "limit_reached" : "incomplete" : tests === "passed" ? "completed" : "completed_untested";
+  report.status = report.outcome === "completed" || report.outcome === "completed_untested" && ctx.task === "docs" ? "success" : report.outcome === "tests_failed" ? "failed" : "partial";
   if (!changes.length) {
     return void 0;
   }
-  const patchPath = path5.join(tempDir(), `mindus-forge-${report.taskId}.patch`);
-  fs7.writeFileSync(patchPath, ws.patch());
+  const patchPath = path6.join(tempDir(), `mindus-forge-${report.taskId}.patch`);
+  fs8.writeFileSync(patchPath, ws.patch());
   if (inputs.createPr && github) {
     const title = `Mindus Forge: ${sanitize(ctx.prompt.split("\n").find((l) => l.trim()).replace(/^Issue: /, ""), 60).replace(/\n/g, " ")}`;
     const body = [
       `## Proposed by Mindus Forge GitHub Agent \u2014 review before merging`,
-      report.status === "success" ? "" : "> \u26A0\uFE0F **The task is incomplete or unverified.**",
+      report.outcome === "completed" ? "" : `> \u26A0\uFE0F **${report.outcome.replace(/_/g, " ")}** \u2014 check before merging.`,
       `### Plan
 ${sanitize(result.plan || "\u2014", 3e3)}`,
       `### What changed and why
@@ -1691,7 +2017,34 @@ ${testLine(report.tests)}`,
       report.notes.map((n) => `- ${sanitize(n, 300)}`).join("\n"),
       ctx.issue ? `Related to #${ctx.issue}` : ""
     ].filter(Boolean).join("\n\n");
-    report.prUrl = await publishPullRequest(github, ctx, changes, title, body);
+    try {
+      const base = targetBranch(ctx, checkout, inputs.targetBranch);
+      const published = await publishPullRequest(
+        github,
+        ctx,
+        checkout,
+        base,
+        changes,
+        title,
+        body,
+        report.outcome !== "completed" && report.outcome !== "completed_untested"
+      );
+      report.prUrl = published.url;
+      report.notes.push(`Published on branch \`${published.branch}\`, Pull Request into \`${published.base}\`.`);
+      if (published.merged.length) {
+        report.notes.push(`Merged with changes made by others: ${published.merged.join(", ")}.`);
+      }
+      if (published.conflicts.length) {
+        report.outcome = "conflict";
+        report.status = "partial";
+        report.notes.push(`Merge conflict to resolve in the Pull Request: ${published.conflicts.join(", ")}.`);
+      }
+    } catch (e) {
+      report.outcome = "publication_failed";
+      report.status = "failed";
+      report.notes.push(`Publication failed: ${e.message}`, 'The changes are available in the "patch_path" output.');
+      error(e.message);
+    }
   } else {
     report.notes.push('No Pull Request (create_pull_request: false). The patch is available in the "patch_path" output.');
   }
@@ -1760,7 +2113,7 @@ ${reason}`);
       if (ctx.task === "code-review") {
         return skip("Code review needs a pull request.");
       }
-      if (!fs7.existsSync(path5.join(root, ".git"))) {
+      if (!fs8.existsSync(path6.join(root, ".git"))) {
         throw new ConfigError("Repository not found: add actions/checkout before this action.");
       }
     }
@@ -1787,9 +2140,14 @@ ${reason}`);
   }
   Object.assign(report, { requests: mindus.requests, credits: mindus.credits, tokens: mindus.tokens });
   const markdown = toMarkdown(report);
-  const reportPath = path5.join(tempDir(), `mindus-forge-${report.taskId}.json`);
-  fs7.writeFileSync(reportPath, JSON.stringify({ ...report, tests: report.tests && { ...report.tests, output: report.tests.output.slice(-3e3) } }, null, 2));
-  stepSummary(inputs.outputFormat === "json" ? "```json\n" + fs7.readFileSync(reportPath, "utf8").replace(/```/g, "'''") + "\n```" : markdown);
+  const reportPath = path6.join(tempDir(), `mindus-forge-${report.taskId}.json`);
+  fs8.writeFileSync(reportPath, JSON.stringify({ ...report, tests: report.tests && { ...report.tests, output: report.tests.output.slice(-2e4) } }, null, 2));
+  let testsLog = "";
+  if (report.tests?.output) {
+    testsLog = path6.join(tempDir(), `mindus-forge-${report.taskId}-tests.log`);
+    fs8.writeFileSync(testsLog, report.tests.output);
+  }
+  stepSummary(inputs.outputFormat === "json" ? "```json\n" + fs8.readFileSync(reportPath, "utf8").replace(/```/g, "'''") + "\n```" : markdown);
   if (ctx.issue && !ctx.pr && github && inputs.publishComments) {
     await github.upsertComment(ctx.issue, "<!-- mindus-forge:issue -->", markdown).catch((e) => warning(e.message));
   }
@@ -1807,6 +2165,8 @@ ${reason}`);
     task: report.task,
     findings_count: String(report.findings.length),
     tests_status: report.tests?.status ?? "not_run",
+    outcome: report.outcome ?? "",
+    tests_log_path: testsLog,
     pr_url: report.prUrl ?? "",
     report_path: reportPath,
     patch_path: patchPath ?? ""

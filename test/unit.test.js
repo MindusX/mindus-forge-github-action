@@ -67,7 +67,7 @@ test('client Mindus : modèle gratuit en auto, reprise sur limite, budgets, pas 
 
 test('tests : environnement sans secrets, détection, délai, rien d’inventé', async () => {
     const env = safeEnv({ PATH: '/bin', INPUT_MINDUS_API_KEY: 'x', GITHUB_TOKEN: 't', ACTIONS_RUNTIME_TOKEN: 'r', NPM_TOKEN: 'n', GITHUB_OUTPUT: '/o' });
-    assert.deepStrictEqual(Object.keys(env).sort(), ['CI', 'PATH']);
+    assert.deepStrictEqual(Object.keys(env).sort(), ['CI', 'PATH', 'PYTHONDONTWRITEBYTECODE']);
     assert.strictEqual(detectTestCommand(repository({ 'go.mod': 'm' })), 'go test ./...');
     const none = await runTests(repository({ 'a.txt': '1' }), undefined, 1000);
     assert.deepStrictEqual([none.status, none.passed], ['not_run', null]);

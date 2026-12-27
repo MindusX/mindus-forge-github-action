@@ -5,7 +5,7 @@ import { ConfigError, Inputs, Task, TASKS } from '../config/inputs';
 export interface PullRequest { number: number; headSha: string; headRef: string; baseRef: string; isFork: boolean; }
 export interface Context {
     event: string; repo: string; task: Task; prompt: string; pr?: PullRequest; issue?: number; prNumberFromComment?: number;
-    actor: string; senderIsBot: boolean; headMessage: string; refName: string; defaultBranch: string;
+    actor: string; senderIsBot: boolean; headMessage: string; ref: string; refName: string; defaultBranch: string;
     runId: string; runAttempt: string; runUrl?: string; ignored?: string;
 }
 
@@ -26,7 +26,7 @@ export function readContext(inputs: Inputs, env: NodeJS.ProcessEnv = process.env
     const ctx: Context = {
         event, repo, task: 'code-review', prompt: inputs.prompt, actor: payload.sender?.login ?? env.GITHUB_ACTOR ?? '',
         senderIsBot: payload.sender?.type === 'Bot', headMessage: payload.head_commit?.message ?? '',
-        refName: env.GITHUB_REF_NAME ?? '', defaultBranch: payload.repository?.default_branch ?? 'main',
+        ref: env.GITHUB_REF ?? '', refName: env.GITHUB_REF_NAME ?? '', defaultBranch: payload.repository?.default_branch ?? 'main',
         runId, runAttempt: env.GITHUB_RUN_ATTEMPT ?? '1',
         runUrl: env.GITHUB_SERVER_URL === 'https://github.com' ? `https://github.com/${repo}/actions/runs/${runId}` : undefined,
     };

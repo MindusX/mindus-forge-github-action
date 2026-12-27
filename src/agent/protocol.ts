@@ -37,7 +37,7 @@ export function toFindings(data: any): Finding[] {
 }
 
 export interface Act { name: string; path?: string; body: string; }
-export const ACTIONS = ['plan', 'list_files', 'read_file', 'search', 'edit_file', 'write_file', 'delete_file', 'run_tests', 'finish'];
+export const ACTIONS = ['plan', 'list_files', 'read_file', 'search', 'edit_file', 'write_file', 'append_file', 'rename_file', 'delete_file', 'run_tests', 'test_log', 'finish'];
 
 export function parseAction(reply: string): Act | undefined {
     const m = /<action\s+name="([a-z_]+)"(?:\s+path="([^"\n]*)")?\s*(?:\/>|>\n?([\s\S]*?)\n?<\/action>)/.exec(reply);
@@ -61,7 +61,12 @@ new text
 >>>>>>> REPLACE
 </action>
 <action name="write_file" path="src/new">full content</action>
+<action name="append_file" path="src/new">next part</action>
+<action name="rename_file" path="src/old">src/new_name</action>   (then update every import)
 <action name="delete_file" path="src/x"/>
 <action name="run_tests"/>
+<action name="test_log">200</action>   (full test output from line 200)
 <action name="finish">what changed and why; what remains unresolved</action>
-Read a file before editing it. Make small changes consistent with the project conventions. Never claim tests passed unless run_tests showed it.`;
+Existing files may and should be modified, rewritten, renamed or deleted when the task requires it. Read a file before changing it.
+Your answer is limited in length: prefer edit_file; to rewrite a long file, write_file the first part then append_file the rest.
+Keep unrelated code and follow the project conventions. Never claim tests passed unless run_tests showed it.`;

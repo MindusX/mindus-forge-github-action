@@ -12,7 +12,7 @@ export interface Inputs {
     apiKey: string; githubToken: string; apiUrl: string; task: Task | 'auto'; prompt: string; model: string;
     reviewLevel: 'basic' | 'standard' | 'comprehensive'; language: string; instructions: string;
     maxIterations: number; maxRequests: number; maxCredits: number; timeoutMinutes: number;
-    runTests: boolean; testCommand: string; createPr: boolean; allowSensitive: boolean; allowForkReview: boolean;
+    runTests: boolean; testCommand: string; targetBranch: string; createPr: boolean; allowSensitive: boolean; allowForkReview: boolean;
     publishComments: boolean; report: boolean; failOn: Severity | 'none'; outputFormat: 'markdown' | 'json';
 }
 
@@ -44,9 +44,9 @@ export function readInputs(env: NodeJS.ProcessEnv = process.env): Inputs {
         model: raw('model', 'auto'),
         reviewLevel: choice('review_level', ['basic', 'standard', 'comprehensive'] as const, 'standard'),
         language: raw('language', 'en').slice(0, 30),
-        maxIterations: int('max_iterations', 8, 1, 30), maxRequests: int('max_requests', 10, 1, 100),
-        maxCredits: int('max_credits', 20, 0, 100000), timeoutMinutes: int('timeout_minutes', 15, 1, 60),
-        runTests: bool('run_tests', false), testCommand: raw('test_command'), createPr: bool('create_pull_request', false),
+        maxIterations: int('max_iterations', 20, 1, 60), maxRequests: int('max_requests', 25, 1, 100),
+        maxCredits: int('max_credits', 20, 0, 100000), timeoutMinutes: int('timeout_minutes', 20, 1, 60),
+        runTests: bool('run_tests', false), testCommand: raw('test_command'), targetBranch: raw('target_branch'), createPr: bool('create_pull_request', false),
         allowSensitive: bool('allow_sensitive_changes', false), allowForkReview: bool('allow_fork_review', false),
         publishComments: bool('publish_comments', true), report: bool('report_to_mindus', true),
         failOn: choice('fail_on_severity', ['none', ...SEVERITIES] as const, 'none'),

@@ -2,7 +2,7 @@
 
 AI code review, security analysis, testing and development tasks inside GitHub Actions, using **your Mindus Forge account** (same API keys, credits and limits — no separate billing).
 
-> Version 1.0.1. Not published on the GitHub Marketplace.
+> Version 1.1.0. Not published on the GitHub Marketplace.
 
 ## Quick start
 
@@ -36,7 +36,7 @@ jobs:
 | `tests` | Runs the project tests; the AI explains failures or suggests missing tests | no |
 | `explain` | Describes the architecture | no |
 | `analyze` | Security + quality + architecture | no |
-| `bug-fix`, `develop`, `docs` | Bounded agent that edits files; optional pull request | yes |
+| `bug-fix`, `develop`, `docs` | Bounded agent that reads, edits, creates, renames and deletes files, tests and corrects; optional pull request | yes |
 
 With `task: auto`: pull request → `code-review`, push → `tests`, schedule → `analyze`, issue labeled `mindus-agent` → `bug-fix` (with the `bug` label) or `develop`, comment `/mindus <task> <text>` → that task (`review` and `fix` are accepted aliases). `workflow_dispatch` requires `task`.
 
@@ -59,4 +59,5 @@ Read [docs/SECURITY.md](docs/SECURITY.md) before enabling `run_tests`.
 - AI findings and changes can be wrong. Review them.
 - One run uses several API requests; free accounts have a daily limit.
 - Large diffs are split or truncated; anything not analyzed is listed in the report.
-- A task that could not be finished is reported as `partial`, never as `success`.
+- A task that could not be finished is never reported as `success`: see the `outcome` output.
+- To fix a bug with tests on a given branch, start from `examples/python-bug-fix.yml`.

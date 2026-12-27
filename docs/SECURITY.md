@@ -11,6 +11,7 @@ Trusted: the workflow file, its inputs and the Action code. **Untrusted**: repos
 | Prompt injection | Untrusted content is wrapped in random tags and declared as data. The limits below are enforced by code whatever the model answers |
 | Dangerous edits | Path traversal and symlinks refused; CI files never writable; build files need approval |
 | Unwanted merge | Separate branch and pull request only; reviews are always `COMMENT` |
+| Overwriting others' work | 3-way comparison with the starting commit; no force push; the checkout is read from `.git` without running git |
 | Secret leakage | Key and token masked; known secret formats redacted; `.env`, keys and similar files never read |
 | Malicious markdown | Images, HTML, mentions and external links are neutralised in published text |
 

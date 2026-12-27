@@ -4,7 +4,9 @@ import { redact } from '../security/secrets';
 
 export interface Finding { severity: Severity; path: string; line: number; title: string; explanation: string; suggestion?: string; category?: string; }
 export interface TestResult { status: 'passed' | 'failed' | 'error' | 'not_run'; command: string; passed: number | null; failed: number | null; output: string; }
+export type Outcome = 'completed' | 'completed_untested' | 'incomplete' | 'limit_reached' | 'tests_failed' | 'conflict' | 'publication_failed';
 export interface Report {
+    outcome?: Outcome;
     taskId: string; repository: string; task: Task; status: 'success' | 'partial' | 'failed' | 'skipped';
     summary: string; filesAnalyzed: string[]; filesModified: string[]; tests?: TestResult; findings: Finding[];
     recommendations: string[]; notes: string[]; prUrl?: string; model: string; requests: number; credits: number; tokens: number;
@@ -37,7 +39,7 @@ export function testLine(t?: TestResult): string {
 
 export function toMarkdown(r: Report): string {
     const list = (items: string[], max = 50) => items.slice(0, max).map(i => `- ${i}`).join('\n') + (items.length > max ? `\n- … ${items.length - max} more` : '');
-    const parts = [`## Mindus Forge — ${r.task}: **${r.status}**`,
+    const parts = [`## Mindus Forge — ${r.task}: **${r.status}**${r.outcome ? ` (${r.outcome.replace(/_/g, ' ')})` : ''}`,
         `| | |\n|---|---|\n| Task id | \`${r.taskId}\` |\n| Repository | ${cell(r.repository)} |\n| Model | ${cell(r.model || '—')} |\n` +
         `| Files analyzed | ${r.filesAnalyzed.length} |\n| Files modified | ${r.filesModified.length} |\n| Tests | ${cell(testLine(r.tests))} |\n` +
         `| AI requests / credits | ${r.requests} / ${r.credits} |` + (r.prUrl ? `\n| Pull Request | ${r.prUrl} |` : ''),
@@ -49,6 +51,9 @@ export function toMarkdown(r: Report): string {
     if (r.filesModified.length) { parts.push('### Modified files\n\n' + list(r.filesModified.map(f => `\`${cell(f)}\``))); }
     if (r.recommendations.length) { parts.push('### Recommendations\n\n' + list(r.recommendations.map(x => sanitize(x, 500)))); }
     if (r.notes.length) { parts.push('### Notes\n\n' + list(r.notes.map(x => sanitize(x, 500)))); }
+    if (r.tests && (r.tests.status === 'failed' || r.tests.status === 'error')) {
+        parts.push('<details><summary>Test output (end)</summary>\n\n```text\n' + redact(r.tests.output.slice(-5000)).replace(/```/g, "'''") + '\n```\n\n</details>');
+    }
     return parts.filter(Boolean).join('\n\n');
 }
 
@@ -56,7 +61,7 @@ export function toMarkdown(r: Report): string {
 export function toRun(r: Report, runUrl?: string) {
     return {
         run_uid: r.taskId, repository: r.repository, task: r.task, status: r.status, run_url: runUrl, pr_url: r.prUrl, model: r.model,
-        summary: sanitize(r.summary, 4000), requests: r.requests, credits_charged: r.credits, tokens: r.tokens,
+        summary: sanitize((r.outcome ? `[${r.outcome.replace(/_/g, ' ')}] ` : '') + r.summary, 4000), requests: r.requests, credits_charged: r.credits, tokens: r.tokens,
         report: { files_analyzed: r.filesAnalyzed.slice(0, 300), files_modified: r.filesModified.slice(0, 100),
             tests: { executed: !!r.tests && r.tests.status !== 'not_run', passed: r.tests?.passed ?? 0, failed: r.tests?.failed ?? 0, command: r.tests?.command ?? '' },
             findings: r.findings.slice(0, 100).map(f => ({ severity: f.severity, path: f.path, line: f.line, title: sanitize(f.title, 200) })),

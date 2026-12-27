@@ -27,5 +27,16 @@ The *Release* workflow tests the tag, creates the GitHub release and moves the `
 
 Publishing to the Marketplace is a separate manual step on the release page and is subject to GitHub's requirements.
 
-## Updating an existing repository to 1.0.1
-Copy the changed files, then run the checks above, commit, and push the tag `v1.0.1`. The *Release* workflow moves `v1` to it, so workflows using `@v1` pick it up.
+## Updating an existing repository to 1.1.0
+Replace the repository files with the new ones, keeping `.gitignore` from this package (`dist/` must not be ignored). Then:
+
+```bash
+npm install
+npm run typecheck && npm test && npm run build && npm run validate
+git add -A && git add -f dist/index.js
+git commit -m "Mindus Forge GitHub Agent 1.1.0"
+git push origin main
+git tag v1.1.0 && git push origin v1.1.0
+```
+
+The *Release* workflow moves `v1` to the new tag, so workflows using `@v1` pick it up.

@@ -17,7 +17,8 @@ import { runTests } from './testing/runner';
 import { runAgent } from './agent/agent';
 import { parseJson, system, toFindings, untrusted } from './agent/protocol';
 import { Workspace } from './modifications/workspace';
-import { publishPullRequest } from './modifications/publish';
+import { publishPullRequest, targetBranch } from './modifications/publish';
+import { readCheckout } from './github/checkout';
 import * as actions from './utils/actions';
 
 const tempDir = () => process.env.RUNNER_TEMP || os.tmpdir();
@@ -78,6 +79,7 @@ async function testTask(inputs: Inputs, root: string, mindus: Mindus, report: Re
 
 async function developmentTask(inputs: Inputs, ctx: Context, root: string, mindus: Mindus, github: GitHub | undefined, report: Report, deadline: number): Promise<string | undefined> {
     if (!ctx.prompt.trim()) { throw new ConfigError(`Task "${ctx.task}" needs the "prompt" input (or an issue / a comment).`); }
+    const checkout = readCheckout(root);                                           // commit et branche AVANT le travail de l'agent
     const ws = new Workspace(root, { docsOnly: ctx.task === 'docs', allowSensitive: inputs.allowSensitive });
     const result = await runAgent(inputs, ctx.task, ctx.prompt, mindus, ws, deadline);
     const changes = ws.list();
@@ -90,9 +92,16 @@ async function developmentTask(inputs: Inputs, ctx: Context, root: string, mindu
     if (changes.length && (!report.tests || report.tests.status === 'not_run')) { report.notes.push('The changes were NOT tested.'); }
     if (report.tests && report.tests.status !== 'passed' && report.tests.status !== 'not_run') { report.notes.push('Tests do not pass with these changes.'); }
     if (result.stopReason) { report.notes.push(`Task NOT completed: ${result.stopReason}`); }
+    if (result.baseline) { report.notes.push(`Tests before the changes: ${testLine(result.baseline)}.`); }
+    report.notes.push(...[...new Set(result.blocked)]);
     report.summary = result.summary || (changes.length ? 'Partial changes.' : 'No change was made.');
-    const tested = !report.tests || report.tests.status === 'passed' || report.tests.status === 'not_run';
-    report.status = result.completed && changes.length && tested ? 'success' : 'partial';
+    // Un résultat n'est « réussi » que preuves à l'appui : modifications, tâche terminée, tests réussis.
+    const tests = report.tests?.status;
+    report.outcome = changes.length && tests === 'failed' ? 'tests_failed'
+        : !result.completed || !changes.length ? (result.limited ? 'limit_reached' : 'incomplete')
+        : tests === 'passed' ? 'completed' : 'completed_untested';
+    report.status = report.outcome === 'completed' || (report.outcome === 'completed_untested' && ctx.task === 'docs') ? 'success'
+        : report.outcome === 'tests_failed' ? 'failed' : 'partial';
     if (!changes.length) { return undefined; }
 
     const patchPath = path.join(tempDir(), `mindus-forge-${report.taskId}.patch`);
@@ -100,11 +109,26 @@ async function developmentTask(inputs: Inputs, ctx: Context, root: string, mindu
     if (inputs.createPr && github) {
         const title = `Mindus Forge: ${sanitize(ctx.prompt.split('\n').find(l => l.trim())!.replace(/^Issue: /, ''), 60).replace(/\n/g, ' ')}`;
         const body = [`## Proposed by Mindus Forge GitHub Agent — review before merging`,
-            report.status === 'success' ? '' : '> ⚠️ **The task is incomplete or unverified.**',
+            report.outcome === 'completed' ? '' : `> ⚠️ **${report.outcome!.replace(/_/g, ' ')}** — check before merging.`,
             `### Plan\n${sanitize(result.plan || '—', 3000)}`, `### What changed and why\n${sanitize(report.summary, 5000)}`,
             `### Files\n${changes.map(c => `- \`${c.path}\``).join('\n')}`, `### Tests\n${testLine(report.tests)}`,
             report.notes.map(n => `- ${sanitize(n, 300)}`).join('\n'), ctx.issue ? `Related to #${ctx.issue}` : ''].filter(Boolean).join('\n\n');
-        report.prUrl = await publishPullRequest(github, ctx, changes, title, body);
+        try {
+            const base = targetBranch(ctx, checkout, inputs.targetBranch);
+            const published = await publishPullRequest(github, ctx, checkout, base, changes, title, body,
+                report.outcome !== 'completed' && report.outcome !== 'completed_untested');
+            report.prUrl = published.url;
+            report.notes.push(`Published on branch \`${published.branch}\`, Pull Request into \`${published.base}\`.`);
+            if (published.merged.length) { report.notes.push(`Merged with changes made by others: ${published.merged.join(', ')}.`); }
+            if (published.conflicts.length) {
+                report.outcome = 'conflict'; report.status = 'partial';
+                report.notes.push(`Merge conflict to resolve in the Pull Request: ${published.conflicts.join(', ')}.`);
+            }
+        } catch (e) {                                                              // le travail reste disponible dans le correctif
+            report.outcome = 'publication_failed'; report.status = 'failed';
+            report.notes.push(`Publication failed: ${(e as Error).message}`, 'The changes are available in the "patch_path" output.');
+            actions.error((e as Error).message);
+        }
     } else {
         report.notes.push('No Pull Request (create_pull_request: false). The patch is available in the "patch_path" output.');
     }
@@ -183,7 +207,12 @@ export async function run(env: NodeJS.ProcessEnv = process.env): Promise<number>
     Object.assign(report, { requests: mindus.requests, credits: mindus.credits, tokens: mindus.tokens });
     const markdown = toMarkdown(report);
     const reportPath = path.join(tempDir(), `mindus-forge-${report.taskId}.json`);
-    fs.writeFileSync(reportPath, JSON.stringify({ ...report, tests: report.tests && { ...report.tests, output: report.tests.output.slice(-3000) } }, null, 2));
+    fs.writeFileSync(reportPath, JSON.stringify({ ...report, tests: report.tests && { ...report.tests, output: report.tests.output.slice(-20_000) } }, null, 2));
+    let testsLog = '';
+    if (report.tests?.output) {
+        testsLog = path.join(tempDir(), `mindus-forge-${report.taskId}-tests.log`);
+        fs.writeFileSync(testsLog, report.tests.output);
+    }
     actions.stepSummary(inputs.outputFormat === 'json' ? '```json\n' + fs.readFileSync(reportPath, 'utf8').replace(/```/g, "'''") + '\n```' : markdown);
     if (ctx.issue && !ctx.pr && github && inputs.publishComments) {
         await github.upsertComment(ctx.issue, '<!-- mindus-forge:issue -->', markdown).catch(e => actions.warning((e as Error).message));
@@ -194,7 +223,7 @@ export async function run(env: NodeJS.ProcessEnv = process.env): Promise<number>
         } catch (e) { actions.warning(`Report not sent to Mindus Forge: ${(e as Error).message}`); }
     }
     for (const [k, v] of Object.entries({ status: report.status, task: report.task, findings_count: String(report.findings.length),
-        tests_status: report.tests?.status ?? 'not_run', pr_url: report.prUrl ?? '', report_path: reportPath, patch_path: patchPath ?? '' })) {
+        tests_status: report.tests?.status ?? 'not_run', outcome: report.outcome ?? '', tests_log_path: testsLog, pr_url: report.prUrl ?? '', report_path: reportPath, patch_path: patchPath ?? '' })) {
         actions.setOutput(k, v);
     }
     actions.info(`Status: ${report.status} · ${report.findings.length} finding(s) · ${report.requests} request(s) · ${report.credits} credit(s)`);

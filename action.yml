@@ -39,11 +39,11 @@ inputs:
   max_iterations:
     description: 'Maximum agent steps.'
     required: false
-    default: '8'
+    default: '20'
   max_requests:
     description: 'Maximum AI requests per run.'
     required: false
-    default: '10'
+    default: '25'
   max_credits:
     description: 'Stop when this many credits have been charged.'
     required: false
@@ -51,13 +51,17 @@ inputs:
   timeout_minutes:
     description: 'Maximum duration of the run.'
     required: false
-    default: '15'
+    default: '20'
   run_tests:
     description: 'Allow the development agent to execute the repository tests (runs repository and AI-written code).'
     required: false
     default: 'false'
   test_command:
     description: 'Test command. Detected when empty.'
+    required: false
+    default: ''
+  target_branch:
+    description: 'Branch the pull request targets. Empty: the checked-out branch.'
     required: false
     default: ''
   create_pull_request:
@@ -107,6 +111,10 @@ outputs:
     description: 'report_path'
   patch_path:
     description: 'patch_path'
+  outcome:
+    description: 'completed, completed_untested, incomplete, limit_reached, tests_failed, conflict or publication_failed'
+  tests_log_path:
+    description: 'Full redacted test output'
 runs:
   using: 'node24'
   main: 'dist/index.js'

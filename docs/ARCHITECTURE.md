@@ -26,6 +26,6 @@ GitHub event ─▶ config/inputs + github/events ─▶ security/guard ─▶ t
 Choices:
 - **No runtime dependencies**: `fetch` and the REST APIs only, bundled into `dist/index.js`.
 - **Commits through the Git Data API**: no token is written to the git configuration.
-- **Text action protocol**: the model can only request a fixed list of actions (list, search, read, write, edit, delete, run the configured tests, finish). It cannot run commands.
+- **Text action protocol**: the model can only request a fixed list of actions (plan, list, search, read, edit, write, append, rename, delete, run the configured tests, read the test log, finish). It cannot run commands.
 - **Authorization is code, not prompt**: repository content cannot grant permissions.
 - Nothing is executed on the Mindus Forge server.

@@ -48,7 +48,10 @@ export class GitHub {
     async fileContent(path: string, ref: string): Promise<string | null> {
         try {
             const r = await this.call('GET', `/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(ref)}`);
-            return r && r.encoding === 'base64' ? Buffer.from(r.content, 'base64').toString('utf8') : null;
+            if (!r || Array.isArray(r)) { return null; }
+            if (r.encoding === 'base64') { return Buffer.from(r.content, 'base64').toString('utf8'); }
+            // Au-delà de 1 Mo, l'API « contents » ne renvoie pas le contenu : lecture du blob.
+            return r.sha ? Buffer.from((await this.call('GET', `/git/blobs/${r.sha}`)).content, 'base64').toString('utf8') : null;
         } catch (e) { if ((e as HttpError).status === 404) { return null; } throw e; }
     }
 

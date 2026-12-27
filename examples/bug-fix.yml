@@ -23,5 +23,3 @@ jobs:
         with:
           mindus_api_key: ${{ secrets.MINDUS_API_KEY }}
           create_pull_request: true
-          max_iterations: 12
-          max_requests: 14

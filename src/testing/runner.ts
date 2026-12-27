@@ -9,7 +9,8 @@ import { listFiles } from '../analysis/repo';
 /** Le code testé est non fiable : aucune variable contenant un secret ou un canal du runner. */
 export function safeEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
     const blocked = /^(INPUT_|ACTIONS_|MINDUS|STATE_|NODE_OPTIONS$|NODE_TEST_CONTEXT$)|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE_KEY|^GITHUB_(ENV|OUTPUT|PATH|STEP_SUMMARY|STATE|EVENT_PATH)$/i;
-    return { ...Object.fromEntries(Object.entries(env).filter(([k]) => !blocked.test(k))), CI: 'true' };
+    // Pas de .pyc : une correction de même taille, dans la même seconde, ne serait pas prise en compte.
+    return { ...Object.fromEntries(Object.entries(env).filter(([k]) => !blocked.test(k))), CI: 'true', PYTHONDONTWRITEBYTECODE: '1' };
 }
 
 export function exec(command: string, cwd: string, timeoutMs: number): Promise<{ code: number | null; stdout: string; output: string; timedOut: boolean }> {
@@ -54,15 +55,25 @@ const count = (text: string, ...patterns: RegExp[]): number | null => {
     return null;
 };
 
+/** Résumé d'une sortie longue : les lignes d'erreur puis la FIN (c'est là que sont les échecs). */
+export function digest(output: string, max: number): string {
+    if (output.length <= max) { return output; }
+    const signal = output.split('\n').filter(l => /^(FAILED|ERROR|E\s|not ok|✗|✖|Traceback)|Error:|Exception:|assert|:\d+: /i.test(l)).join('\n');
+    const head = signal.slice(0, Math.floor(max * 0.35));
+    return `${head}\n[... full log: action test_log ...]\n${output.slice(-(max - head.length - 40))}`;
+}
+
 export async function runTests(root: string, command: string | undefined, timeoutMs: number): Promise<TestResult> {
     const cmd = command || detectTestCommand(root);
     if (!cmd) { return { status: 'not_run', command: '', passed: null, failed: null, output: 'No test command detected.' }; }
     const r = await exec(cmd, root, timeoutMs);
-    const output = redact(r.output).slice(-6000);
+    const output = redact(r.output).slice(-500_000);
     let passed = count(r.output, /^(?:# |ℹ )pass (\d+)/gm, /(\d+) passed/g, /(\d+) passing/g);
     let failed = count(r.output, /^(?:# |ℹ )fail (\d+)/gm, /(\d+) failed/g, /(\d+) failing/g, /failures=(\d+)/g);
     const ran = /^Ran (\d+) tests?/m.exec(r.output);
     if (ran && passed === null && r.code === 0) { passed = Number(ran[1]); failed = 0; }
-    const status = r.timedOut || r.code === null || r.code === 126 || r.code === 127 ? 'error' : r.code === 0 ? 'passed' : 'failed';
+    // Outil de test absent ou aucun test collecté : problème d'environnement, pas un bug à « corriger » dans le code.
+    const broken = r.code !== 0 && (/No module named ['"]?pytest\b/.test(r.output) || (/pytest/.test(cmd) && r.code === 5));
+    const status = r.timedOut || r.code === null || r.code === 126 || r.code === 127 || broken ? 'error' : r.code === 0 ? 'passed' : 'failed';
     return { status, command: cmd, passed, failed, output: r.timedOut ? `Timed out.\n${output}` : output };
 }

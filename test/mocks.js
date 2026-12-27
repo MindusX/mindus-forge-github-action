@@ -19,6 +19,7 @@ function serve(handler) {
                 res.end(data === undefined ? '' : JSON.stringify(data));
             });
         });
+        server.unref();                                    // un test en échec ne bloque pas le processus
         server.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections(); server.close(); } }));
     });
 }
@@ -40,8 +41,9 @@ async function mindus(replies, { runs = true } = {}) {
     return { ...server, state };
 }
 
-async function github({ files = [], contents = {}, permission = 'write', branches = { main: 'base-sha' } } = {}) {
-    const state = { calls: [], reviews: [], comments: [], reviewComments: [], pulls: [], blobs: [], trees: [], commits: [], refs: [] };
+/** refs : contenu par branche ou sha { 'nom': { fichier: texte } } ; sinon « contents » pour toutes. */
+async function github({ files = [], contents = {}, refs = {}, permission = 'write', branches = { main: 'base-sha' }, open = [], refuse = {} } = {}) {
+    const state = { calls: [], reviews: [], comments: [], reviewComments: [], pulls: [], blobs: [], trees: [], commits: [], refs: [], patched: [] };
     const server = await serve(({ method, url, body }) => {
         const p = url.replace(/^\/repos\/octo\/demo/, '');
         state.calls.push(`${method} ${p}`);
@@ -56,7 +58,10 @@ async function github({ files = [], contents = {}, permission = 'write', branche
         if (/^\/issues\/comments\//.test(p)) { state.comments[Number(p.split('/').pop()) - 1].body = body.body; return [200, {}]; }
         if (p.startsWith('/contents/')) {
             const file = decodeURIComponent(p.slice(10).split('?')[0]);
-            return file in contents ? [200, { encoding: 'base64', content: Buffer.from(contents[file]).toString('base64') }] : [404, {}];
+            const ref = decodeURIComponent(p.split('?ref=')[1] ?? '');
+            const name = Object.keys(branches).find(b => branches[b] === ref);
+            const at = refs[ref] ?? refs[name] ?? contents;
+            return file in at ? [200, { encoding: 'base64', content: Buffer.from(at[file]).toString('base64') }] : [404, {}];
         }
         if (p.startsWith('/git/ref/heads/')) { const sha = branches[decodeURIComponent(p.slice(15))]; return sha ? [200, { object: { sha } }] : [404, {}]; }
         if (p === '/git/blobs') { state.blobs.push(body); return [201, { sha: `blob${state.blobs.length}` }]; }
@@ -64,8 +69,16 @@ async function github({ files = [], contents = {}, permission = 'write', branche
         if (p === '/git/trees') { state.trees.push(body); return [201, { sha: 'tree1' }]; }
         if (p === '/git/commits') { state.commits.push(body); return [201, { sha: 'commit1' }]; }
         if (p === '/git/refs') { state.refs.push(body); return [201, {}]; }
-        if (p.startsWith('/pulls?')) { return [200, []]; }
-        if (p === '/pulls') { state.pulls.push(body); return [201, { html_url: 'https://github.com/octo/demo/pull/9' }]; }
+        if (p.startsWith('/git/refs/heads/')) {
+            if (refuse.update > 0) { refuse.update--; return [422, { message: 'Update is not a fast forward' }]; }
+            state.patched.push({ path: p, body }); return [200, {}];
+        }
+        if (/^\/pulls\/\d+$/.test(p) && method === 'PATCH') { state.patched.push({ path: p, body }); return [200, {}]; }
+        if (p.startsWith('/pulls?')) { return [200, open]; }
+        if (p === '/pulls') {
+            if (refuse.pulls) { return [refuse.pulls, { message: 'refused' }]; }
+            state.pulls.push(body); return [201, { html_url: 'https://github.com/octo/demo/pull/9' }];
+        }
         return [404, { message: 'Not Found' }];
     });
     return { ...server, state };
@@ -87,7 +100,7 @@ function runAction({ event, payload = {}, inputs = {}, workspace, api, gh, extra
     const temp = tmp();
     fs.writeFileSync(path.join(temp, 'event.json'), JSON.stringify(payload));
     const env = { PATH: process.env.PATH, HOME: temp, RUNNER_TEMP: temp, GITHUB_EVENT_NAME: event, GITHUB_EVENT_PATH: path.join(temp, 'event.json'),
-        GITHUB_REPOSITORY: 'octo/demo', GITHUB_RUN_ID: '1234567', GITHUB_RUN_ATTEMPT: '1', GITHUB_REF_NAME: 'main', GITHUB_SERVER_URL: 'https://github.com',
+        GITHUB_REPOSITORY: 'octo/demo', GITHUB_RUN_ID: '1234567', GITHUB_RUN_ATTEMPT: '1', GITHUB_REF_NAME: 'main', GITHUB_REF: 'refs/heads/main', GITHUB_SERVER_URL: 'https://github.com',
         GITHUB_WORKSPACE: workspace || temp, GITHUB_OUTPUT: path.join(temp, 'output'), GITHUB_STEP_SUMMARY: path.join(temp, 'summary'),
         GITHUB_API_URL: gh ? gh.url : 'http://127.0.0.1:1', ...extraEnv };
     const all = { mindus_api_key: 'mf_' + 'k'.repeat(40), github_token: 'ghs_' + 't'.repeat(36), mindus_api_url: api ? api.url : 'http://127.0.0.1:1', ...inputs };

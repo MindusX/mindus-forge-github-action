@@ -39,7 +39,8 @@ export class Mindus {
                 const limited = err.status === 429 && WAITABLE.includes(err.code);
                 const down = [502, 503, 504].includes(err.status) || (err.code === 'NETWORK');
                 const delay = err.retryAfter ? err.retryAfter * 1000 : 1000 * 2 ** attempt;
-                if (attempt >= 3 || !(limited || down) || delay > 65_000 || Date.now() + delay >= this.budget.deadline) { throw e; }
+                // Quota par minute : plusieurs attentes successives sont normales.
+                if (attempt >= (limited ? 8 : 3) || !(limited || down) || delay > 65_000 || Date.now() + delay >= this.budget.deadline) { throw e; }
                 await this.wait(delay);
             }
         }

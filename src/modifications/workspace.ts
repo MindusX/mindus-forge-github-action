@@ -2,6 +2,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { isSensitivePath } from '../security/secrets';
+import { toLf, usesCrlf, withEol } from '../utils/merge';
 
 export interface Change { path: string; before: string | null; after: string | null; executable: boolean; }
 
@@ -28,7 +29,7 @@ export class Workspace {
         return clean;
     }
 
-    private writable(rel: string): string {
+    writable(rel: string): string {
         const clean = this.check(rel);
         if (NEVER.test(clean)) { throw new Error(`Modification forbidden: ${clean}`); }
         if (this.options.docsOnly && !/\.(md|mdx|rst|txt)$|^docs\//i.test(clean)) { throw new Error(`Task "docs": only documentation files can be changed (${clean}).`); }
@@ -38,8 +39,10 @@ export class Workspace {
 
     read(rel: string): string {
         const clean = this.check(rel);
-        const text = fs.readFileSync(path.join(this.root, clean), 'utf8');
-        if (text.length > 200_000 || text.includes('\0')) { throw new Error(`File too large or binary: ${clean}`); }
+        const bytes = fs.readFileSync(path.join(this.root, clean));
+        const text = bytes.toString('utf8');
+        // Un fichier non UTF-8 serait corrompu à la réécriture.
+        if (text.length > 200_000 || text.includes('\0') || !Buffer.from(text, 'utf8').equals(bytes)) { throw new Error(`File too large or binary: ${clean}`); }
         return text;
     }
 
@@ -48,7 +51,11 @@ export class Workspace {
         const exists = fs.existsSync(full);
         const executable = exists && process.platform !== 'win32' && !!(fs.statSync(full).mode & 0o111);
         const before = this.changes.has(rel) ? this.changes.get(rel)!.before : exists ? fs.readFileSync(full, 'utf8') : null;
-        if (this.changes.size >= 30 && !this.changes.has(rel)) { throw new Error('Too many modified files (30 maximum).'); }
+        if (this.changes.size >= 100 && !this.changes.has(rel)) { throw new Error('Too many modified files (100 maximum).'); }
+        const hidden = (t: string | null) => (t ?? '').split('[REDACTED]').length;
+        if (after !== null && hidden(after) > hidden(before)) {
+            throw new Error(`Refused: the new content of ${rel} contains "[REDACTED]", a value hidden from you. Use edit_file on lines that do not contain it.`);
+        }
         if (after === null) { fs.rmSync(full); }
         else { fs.mkdirSync(path.dirname(full), { recursive: true }); fs.writeFileSync(full, after); }
         if (before === after) { this.changes.delete(rel); } else { this.changes.set(rel, { path: rel, before, after, executable }); }
@@ -56,19 +63,49 @@ export class Workspace {
 
     write(rel: string, content: string): void {
         if (content.length > 200_000) { throw new Error('Content too large.'); }
-        this.apply(this.writable(rel), content);
+        const clean = this.writable(rel);
+        const crlf = this.exists(clean) && usesCrlf(this.read(clean));
+        this.apply(clean, withEol(content, crlf));
+    }
+    exists(rel: string): boolean { return fs.existsSync(path.join(this.root, this.check(rel))); }
+    append(rel: string, content: string): void {
+        const clean = this.writable(rel);
+        const text = this.read(clean);
+        this.write(clean, toLf(text) + content);
+    }
+    /** Renomme un fichier (publié comme suppression + création). La destination ne doit pas exister. */
+    rename(from: string, to: string): void {
+        const source = this.writable(from), target = this.writable(to.trim());
+        const text = this.read(source);
+        if (this.exists(target)) { throw new Error(`Destination already exists: ${target}`); }
+        const mode = fs.statSync(path.join(this.root, source)).mode;
+        this.apply(target, text);
+        fs.chmodSync(path.join(this.root, target), mode);
+        const change = this.changes.get(target);
+        if (change) { change.executable = !!(mode & 0o111); }
+        this.apply(source, null);
     }
     edit(rel: string, edits: { search: string; replace: string }[]): void {
         const clean = this.writable(rel);
-        let text = this.read(clean);
+        const original = this.read(clean);
+        let text = toLf(original);
         if (!edits.length) { throw new Error('No valid SEARCH/REPLACE block.'); }
         for (const e of edits) {
-            const first = text.indexOf(e.search);
-            if (!e.search || first < 0) { throw new Error(`SEARCH text not found in ${clean}.`); }
-            if (text.indexOf(e.search, first + 1) >= 0) { throw new Error(`Ambiguous SEARCH text in ${clean}.`); }
-            text = text.slice(0, first) + e.replace + text.slice(first + e.search.length);
+            let search = toLf(e.search);
+            let first = text.indexOf(search);
+            if (search && first < 0) {                                              // tolère les espaces de fin de ligne
+                const wanted = search.split('\n').map(l => l.trimEnd()), lines = text.split('\n');
+                const hits = lines.map((_, i) => i).filter(i => wanted.every((w, k) => lines[i + k]?.trimEnd() === w));
+                if (hits.length === 1) {
+                    search = lines.slice(hits[0], hits[0] + wanted.length).join('\n');
+                    first = lines.slice(0, hits[0]).join('\n').length + (hits[0] ? 1 : 0);
+                }
+            }
+            if (!search || first < 0) { throw new Error(`SEARCH text not found in ${clean}. Read the file again and copy the text exactly.`); }
+            if (text.indexOf(search, first + 1) >= 0) { throw new Error(`Ambiguous SEARCH text in ${clean}. Include more surrounding lines.`); }
+            text = text.slice(0, first) + toLf(e.replace) + text.slice(first + search.length);
         }
-        this.apply(clean, text);
+        this.apply(clean, withEol(text, usesCrlf(original)));
     }
     delete(rel: string): void {
         const clean = this.writable(rel);

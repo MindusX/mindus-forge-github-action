@@ -32,8 +32,58 @@ jobs:
         with:
           mindus_api_key: ${{ secrets.MINDUS_API_KEY }}
           create_pull_request: true
-          max_iterations: 12
-          max_requests: 14
+```
+
+## Python bug fix on a branch, with tests
+
+`examples/python-bug-fix.yml` (runs repository code: read SECURITY.md first). Run it from the branch that contains the bug; the pull request targets that branch.
+
+```yaml
+name: Mindus Forge Python bug fix
+# Run it from the branch that contains the bug: Actions > this workflow > Run workflow > choose the branch.
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: Bug to fix
+        required: true
+permissions:
+  contents: write
+  pull-requests: write
+concurrency:
+  group: mindus-forge-python-bug-fix-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  mindus-forge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pytest   # add: -r requirements.txt
+      - name: Mindus Forge Agent
+        id: agent
+        uses: MindusX/mindus-forge-github-action@v1
+        with:
+          mindus_api_key: ${{ secrets.MINDUS_API_KEY }}
+          task: bug-fix
+          prompt: ${{ inputs.prompt }}
+          run_tests: true
+          test_command: python -m pytest -q
+          create_pull_request: true
+          timeout_minutes: 25
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mindus-forge
+          path: |
+            ${{ steps.agent.outputs.report_path }}
+            ${{ steps.agent.outputs.patch_path }}
+            ${{ steps.agent.outputs.tests_log_path }}
 ```
 
 ## Issue and comment commands
