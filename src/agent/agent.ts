@@ -36,7 +36,11 @@ export function trim(history: Message[], budget: number): Message[] {
 /** Extrait d'un fichier à partir d'une ligne ; signale ce qui manque pour que le modèle demande la suite. */
 export function page(text: string, from: number, size: number): string {
     const lines = text.split('\n');
-    const start = Math.min(Math.max(1, from || 1), lines.length);
+    const requested = Math.max(1, from || 1);
+    if (requested > lines.length) {
+        return `[invalid: requested line ${requested} is beyond end of file (${lines.length} lines); read_file again from line 1]`;
+    }
+    const start = requested;
     if (lines[start - 1].length > size) {
         return `${lines[start - 1].slice(0, size)}\n[truncated: line ${start} exceeds the page limit; use edit_file instead of write_file to preserve the rest]`;
     }
@@ -122,7 +126,7 @@ export async function runAgent(inputs: Inputs, task: string, prompt: string, min
                     out = page(ws.read(clean), from, limit - 200);
                     result.reads.push(clean);
                     const cut = /\[truncated: lines \d+-(\d+) of/.exec(out);
-                    if (from <= (seen.get(clean) ?? 0) + 1) {
+                    if (!out.includes('[invalid:') && from <= (seen.get(clean) ?? 0) + 1) {
                         seen.set(clean, Math.max(seen.get(clean) ?? 0, out.includes('[truncated:') ? (cut ? Number(cut[1]) : from - 1) : Infinity));
                     }
                     break;
