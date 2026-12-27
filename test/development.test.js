@@ -200,6 +200,21 @@ test('gros fichier lu en entier puis remplacé', async () => {
     assert.match(fs.readFileSync(r.outputs.patch_path, 'utf8'), /\+replaced = True/);
 });
 
+test('lecture hors limites : ne permet jamais le remplacement complet à l’aveugle', async () => {
+    const api = await mindus([
+        act('read_file', 'file.py', '999'),
+        act('write_file', 'file.py', 'replaced = True'),
+        act('finish', null, 'done')
+    ]);
+    const r = await run(repository({ 'file.py': 'original = True\n' }), api, undefined, {
+        create_pull_request: 'false', max_iterations: '3'
+    });
+    assert.deepStrictEqual([r.outputs.status, r.outputs.outcome], ['partial', 'incomplete']);
+    const replies = JSON.stringify(api.state.chats.map(c => c.messages.at(-1).content));
+    assert.match(replies, /invalid: requested line 999 is beyond end of file/);
+    assert.match(replies, /Read all of file\.py/);
+});
+
 test('sortie de tests résumée par la fin ; pytest absent = erreur d’environnement', async () => {
     const out = 'x\n'.repeat(5000) + 'AssertionError: 4 != 5\nFAILED (failures=1)\n';
     const short = digest(out, 500);
