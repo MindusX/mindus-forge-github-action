@@ -98,7 +98,7 @@ async function developmentTask(inputs: Inputs, ctx: Context, root: string, mindu
     // Un résultat n'est « réussi » que preuves à l'appui : modifications, tâche terminée, tests réussis.
     const tests = report.tests?.status;
     report.outcome = changes.length && tests === 'failed' ? 'tests_failed'
-        : !result.completed || !changes.length ? (result.limited ? 'limit_reached' : 'incomplete')
+        : !result.completed || !changes.length || tests === 'error' ? (result.limited ? 'limit_reached' : 'incomplete')
         : tests === 'passed' ? 'completed' : 'completed_untested';
     report.status = report.outcome === 'completed' || (report.outcome === 'completed_untested' && ctx.task === 'docs') ? 'success'
         : report.outcome === 'tests_failed' ? 'failed' : 'partial';
