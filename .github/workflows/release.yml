@@ -29,6 +29,8 @@ jobs:
           tag="${raw#"${raw%%[![:space:]]*}"}"
           tag="${tag%"${tag##*[![:space:]]}"}"
           tag="${tag/#V/v}"
+          # Correct the common manual-input typo "v.1.1.0" without relaxing semver validation.
+          tag="${tag/#v./v}"
           if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             printf '::error::Expected a version tag such as v1.2.3, received %q (event: %s).\n' "$raw" "$EVENT_NAME"
             exit 1
