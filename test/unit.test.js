@@ -12,7 +12,7 @@ const { safeLog } = require('../out/utils/actions');
 const { Workspace } = require('../out/modifications/workspace');
 const { Mindus, BudgetError } = require('../out/mindus/client');
 const { safeEnv, runTests, detectTestCommand } = require('../out/testing/runner');
-const { trim } = require('../out/agent/agent');
+const { trim, page } = require('../out/agent/agent');
 
 test('secrets, fichiers sensibles, journaux', () => {
     const key = 'mf_' + 'a'.repeat(40);
@@ -73,6 +73,16 @@ test('tests : environnement sans secrets, détection, délai, rien d’inventé'
     assert.deepStrictEqual([none.status, none.passed], ['not_run', null]);
     assert.strictEqual((await runTests(repository({}), 'node -e "setTimeout(()=>{},20000)"', 500)).status, 'error');
     assert.strictEqual((await runTests(repository({}), 'commande-inexistante', 5000)).status, 'error');
+});
+
+test('petites limites : le dernier fichier lu reste visible et les gros fichiers sont paginés', () => {
+    const h = [{ role: 'user', content: 'u'.repeat(900) }, { role: 'assistant', content: 'a'.repeat(100) }, { role: 'user', content: 'F'.repeat(500) }];
+    assert.strictEqual(trim(h, 1000).length, 3);
+    const text = Array.from({ length: 50 }, (_, i) => `line${i + 1}`).join('\n');
+    const first = page(text, NaN, 60);
+    const next = Number(/body (\d+)/.exec(first)[1]);
+    assert.ok(first.startsWith('line1\n') && page(text, next, 60).startsWith(`line${next}\n`));
+    assert.strictEqual(page(text, 1, 10_000), text);
 });
 
 test('historique borné', () => {

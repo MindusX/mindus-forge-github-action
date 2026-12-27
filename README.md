@@ -2,7 +2,7 @@
 
 AI code review, security analysis, testing and development tasks inside GitHub Actions, using **your Mindus Forge account** (same API keys, credits and limits — no separate billing).
 
-> Version 1.0.0. Not published on the GitHub Marketplace.
+> Version 1.0.1. Not published on the GitHub Marketplace.
 
 ## Quick start
 

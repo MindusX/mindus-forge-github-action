@@ -26,3 +26,6 @@ git tag v1.0.0 && git push origin v1.0.0
 The *Release* workflow tests the tag, creates the GitHub release and moves the `v1` tag. `dist/index.js` must be committed: GitHub runs it directly.
 
 Publishing to the Marketplace is a separate manual step on the release page and is subject to GitHub's requirements.
+
+## Updating an existing repository to 1.0.1
+Copy the changed files, then run the checks above, commit, and push the tag `v1.0.1`. The *Release* workflow moves `v1` to it, so workflows using `@v1` pick it up.

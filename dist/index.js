@@ -266,8 +266,8 @@ var GitHub = class {
   }
   async paginate(path6, maxPages = 3) {
     const all = [];
-    for (let page = 1; page <= maxPages; page++) {
-      const items = await this.call("GET", `${path6}${path6.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
+    for (let page2 = 1; page2 <= maxPages; page2++) {
+      const items = await this.call("GET", `${path6}${path6.includes("?") ? "&" : "?"}per_page=100&page=${page2}`);
       all.push(...items);
       if (items.length < 100) {
         break;
@@ -651,7 +651,7 @@ var AGENT_PROTOCOL = `Reply with exactly ONE action per message:
 <action name="plan">numbered steps and files to change</action>   (first)
 <action name="list_files"/>
 <action name="search">text</action>
-<action name="read_file" path="src/x"/>
+<action name="read_file" path="src/x"/>   (large file: <action name="read_file" path="src/x">120</action> starts at line 120)
 <action name="edit_file" path="src/x">
 <<<<<<< SEARCH
 exact existing text
@@ -1267,7 +1267,7 @@ function trim(history, budget) {
   const kept = [];
   let used = first.content.length;
   for (let i = rest.length - 1; i >= 0 && kept.length < 36; i--) {
-    if (used + rest[i].content.length > budget && kept.length) {
+    if (used + rest[i].content.length > budget && kept.length >= 2) {
       break;
     }
     used += rest[i].content.length;
@@ -1278,14 +1278,28 @@ function trim(history, budget) {
   }
   return [first, ...kept];
 }
+function page(text, from, size) {
+  const lines = text.split("\n");
+  const start = Math.min(Math.max(1, from || 1), lines.length);
+  const out = [];
+  let used = 0, next = start;
+  for (; next <= lines.length && (used + lines[next - 1].length < size || !out.length); next++) {
+    out.push(lines[next - 1]);
+    used += lines[next - 1].length + 1;
+  }
+  const chunk = out.join("\n").slice(0, size);
+  return next <= lines.length ? `${chunk}
+[truncated: lines ${start}-${next - 1} of ${lines.length} shown; read_file again with body ${next} for the rest]` : chunk;
+}
 async function runAgent(inputs, task, prompt, mindus, ws, deadline) {
   const sys = system(inputs, `${GOALS[task]}
 ${AGENT_PROTOCOL}`);
   const budget = mindus.inputChars(sys);
-  const limit = Math.floor(budget / 2.5);
+  const share = (part) => Math.floor(budget * part);
+  const limit = share(0.3);
   const request2 = `Task: ${task}
-${untrusted("task description", prompt.slice(0, limit))}
-${untrusted("repository overview", describe(overview(ws.root), limit))}`;
+${untrusted("task description", prompt.slice(0, share(0.2)))}
+` + untrusted("repository overview", describe(overview(ws.root), share(0.25)).slice(0, share(0.25)));
   const history = [{ role: "user", content: request2 }];
   const result = { completed: false, summary: "", plan: "", reads: [] };
   let invalid = 0;
@@ -1300,7 +1314,7 @@ ${untrusted("repository overview", describe(overview(ws.root), limit))}`;
       result.stopReason = e.message;
       return result;
     }
-    history.push({ role: "assistant", content: reply.slice(0, limit) || "(empty)" });
+    history.push({ role: "assistant", content: reply.slice(0, share(0.2)) || "(empty)" });
     const action = parseAction(reply);
     if (!action) {
       if (++invalid >= 2) {
@@ -1329,7 +1343,7 @@ ${untrusted("repository overview", describe(overview(ws.root), limit))}`;
           out = search(ws.root, action.body.trim()).join("\n") || "No match.";
           break;
         case "read_file":
-          out = ws.read(action.path ?? "");
+          out = page(ws.read(action.path ?? ""), parseInt(action.body, 10), limit - 200);
           result.reads.push(ws.check(action.path));
           break;
         case "write_file":

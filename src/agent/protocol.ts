@@ -52,7 +52,7 @@ export const AGENT_PROTOCOL = `Reply with exactly ONE action per message:
 <action name="plan">numbered steps and files to change</action>   (first)
 <action name="list_files"/>
 <action name="search">text</action>
-<action name="read_file" path="src/x"/>
+<action name="read_file" path="src/x"/>   (large file: <action name="read_file" path="src/x">120</action> starts at line 120)
 <action name="edit_file" path="src/x">
 <<<<<<< SEARCH
 exact existing text
