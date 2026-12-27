@@ -17,6 +17,13 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - name: Export generated bundle for exact synchronization
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mindus-forge-generated-dist
+          path: dist/index.js
+          if-no-files-found: error
       - run: npm run validate
       - name: dist/ must match the sources
         run: git diff --exit-code -- dist
