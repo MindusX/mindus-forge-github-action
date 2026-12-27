@@ -104,9 +104,62 @@ test('tag majeur : créé, conservé, jamais déplacé de force', { skip }, () =
     assert.match(run('Major version tag', { cwd }).log, /already points to/);
 });
 
-test('tag : seuls les noms de version sont acceptés ; aucun push forcé ni suppression', { skip }, () => {
-    assert.strictEqual(run('Check the tag name').code, 0);
-    for (const tag of ['v1', 'main', 'v1.0.0; echo x', '--force']) { assert.notStrictEqual(run('Check the tag name', { tag }).code, 0, tag); }
+const steps = workflow.jobs.release.steps;
+const step = name => steps.find(s => s.name === name);
+/** Évalue les seules expressions ${{ … }} utilisées par les étapes, comme le ferait GitHub. */
+const evaluate = (value, context) => String(value).replace(/\$\{\{\s*([\w.]+)\s*\}\}/g, (_, key) => {
+    assert.ok(key in context, `expression non prévue : ${key}`);
+    return context[key];
+});
+const environment = (name, context) => Object.fromEntries(Object.entries(step(name).env || {}).map(([k, v]) => [k, evaluate(v, context)]));
+
+function resolve(context) {
+    const dir = tmp(), output = path.join(dir, 'output');
+    const r = spawnSync('bash', ['-e', '-c', script('Resolve the tag')], { cwd: dir, encoding: 'utf8',
+        env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, ...environment('Resolve the tag', context) } });
+    const tag = fs.existsSync(output) ? /^tag=(.*)$/m.exec(fs.readFileSync(output, 'utf8'))?.[1] : undefined;
+    return { code: r.status, log: r.stdout + r.stderr, tag };
+}
+
+const push = ref => ({ 'github.event_name': 'push', 'github.ref_name': ref, 'inputs.tag': '' });
+const manual = input => ({ 'github.event_name': 'workflow_dispatch', 'github.ref_name': 'main', 'inputs.tag': input });
+
+test('tag : poussée d’un tag et lancement manuel depuis main', { skip }, () => {
+    for (const context of [push('v1.1.0'), manual('v1.1.0'), manual('  v1.1.0 '), manual('v1.1.0\r\n'), manual('V1.1.0')]) {
+        const r = resolve(context);
+        assert.deepStrictEqual([r.code, r.tag], [0, 'v1.1.0'], `${JSON.stringify(context)} ${r.log}`);
+    }
+});
+
+test('tag : les autres valeurs sont refusées et affichées', { skip }, () => {
+    for (const context of [push('main'), manual(''), manual('1.1.0'), manual('v1'), manual('main'), manual('v1 .1.0'),
+        manual('v1.0.0; echo x'), manual('--force'), manual('v1.0.0\n::warning::x')]) {
+        const r = resolve(context);
+        assert.notStrictEqual(r.code, 0, JSON.stringify(context));
+        assert.strictEqual(r.tag, undefined);
+        assert.match(r.log, /::error::Expected a version tag such as v1\.2\.3, received /);
+        assert.doesNotMatch(r.log, /^::warning/m);                               // la saisie ne crée pas de commande
+    }
+});
+
+test('tag : toutes les étapes utilisent la même valeur résolue', () => {
+    assert.strictEqual(workflow.env, undefined);
+    assert.strictEqual(steps[0].name, 'Resolve the tag');                        // résolu avant tout usage
+    const users = steps.slice(1).filter(s => /\$\{?TAG\b/.test(s.run || ''));
+    assert.deepStrictEqual(users.map(s => s.name), ['Tag matches package.json', 'GitHub release', 'Major version tag']);
+    for (const s of users) { assert.strictEqual(s.env.TAG, '${{ steps.tag.outputs.tag }}', s.name); }
+    assert.strictEqual(steps.find(s => String(s.uses).startsWith('actions/checkout')).with.ref, 'refs/tags/${{ steps.tag.outputs.tag }}');
+});
+
+test('release : la valeur résolue d’un lancement manuel arrive jusqu’à la release', { skip }, () => {
+    const context = { 'steps.tag.outputs.tag': resolve(manual(' v1.1.0 ')).tag, 'github.token': 'x' };
+    const r = run('GitHub release', { tag: environment('GitHub release', context).TAG });
+    assert.strictEqual(r.code, 0, r.log);
+    assert.strictEqual(r.state.release.name, 'v1.1.0');
+});
+
+test('tags : aucun push forcé ni suppression, permissions et concurrence conservées', () => {
     assert.doesNotMatch(source, /git push[^\n]*(\s-f\b|--force|--delete|\s\+)|git tag[^\n]*\s-[fd]\b|release delete|--cleanup-tag/);
     assert.deepStrictEqual(workflow.permissions, { contents: 'write' });
+    assert.strictEqual(workflow.concurrency['cancel-in-progress'], false);
 });

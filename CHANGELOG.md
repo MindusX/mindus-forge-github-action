@@ -2,6 +2,7 @@
 
 ## Unreleased
 - Release workflow: can be run again safely (an existing release is completed, not recreated), can be started manually for an existing tag, and never force-pushes `v1`. No change to the Action itself.
+- Release workflow: the tag is resolved once and passed to each step; spaces and a capital `V` typed in the manual form are accepted, and a refused value is shown in the error.
 
 ## 1.1.0
 ### Fixed

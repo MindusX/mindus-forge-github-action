@@ -13,19 +13,32 @@ permissions:
 concurrency:
   group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
-env:
-  TAG: ${{ inputs.tag || github.ref_name }}
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - name: Check the tag name
+      - name: Resolve the tag
+        id: tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Expected a version tag such as v1.2.3."; exit 1; }
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then raw="$INPUT_TAG"; else raw="$REF_NAME"; fi
+          # Keyboards often add a space or a capital V to a typed value.
+          tag="${raw#"${raw%%[![:space:]]*}"}"
+          tag="${tag%"${tag##*[![:space:]]}"}"
+          tag="${tag/#V/v}"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            printf '::error::Expected a version tag such as v1.2.3, received %q (event: %s).\n' "$raw" "$EVENT_NAME"
+            exit 1
+          fi
+          echo "Releasing $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-          ref: refs/tags/${{ env.TAG }}
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -35,10 +48,13 @@ jobs:
       - run: npm run validate
       - run: git diff --exit-code -- dist
       - name: Tag matches package.json
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
         run: test "v$(node -p "require('./package.json').version")" = "$TAG"
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -euo pipefail
           work="$(mktemp -d)"
@@ -70,6 +86,8 @@ jobs:
             exit 1
           fi
       - name: Major version tag
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -euo pipefail
           major="${TAG%%.*}"
